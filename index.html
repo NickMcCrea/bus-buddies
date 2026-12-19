@@ -296,10 +296,10 @@ function buzz(ms){ if(navigator.vibrate) try{ navigator.vibrate(ms); }catch(e){}
 
 // ---------- levels ----------
 function levelParams(L){
-  const colorTable=[3,3,4,4,4,5,5,5,6,6,6,6,7,7,7];
+  const colorTable=[3,4,4,5,5,5,6,6,6,6,7,7,7,7,8];
   const shapes=['rect','rect','oval','rect','heart','octagon','rect','oval','heart','rect','octagon'];
   // size the car park to the number of vehicles, so it's always packed
-  const target=Math.min(16+Math.round(L*1.1), 40), shape=shapes[(L-1)%shapes.length];
+  const target=Math.min(L<2?18:22+Math.round(L*0.9), 40), shape=shapes[(L-1)%shapes.length];
   const per={rect:0.44, oval:0.34, octagon:0.36, heart:0.28}[shape], w=Math.max(6, Math.round(Math.sqrt(target/per/1.2)));
   return {
     cols: w, rows: Math.round(w*1.2), shape, target,
@@ -308,10 +308,10 @@ function levelParams(L){
     sizes: L<3 ? [0.25,0.5,0.25] : [0.3,0.4,0.3], // car, van, long bus
     greed: Math.min(0.35+L*0.05, 0.85),          // how hard the car park is built to box vehicles in
     mystery: L<8 ? 0 : Math.min(0.06+(L-8)*0.01, 0.16),  // dark '?' buses: colour shown once they can drive out
-    run: L<3 ? 0.3 : Math.min(0.35+L*0.02, 0.6), // chance a vehicle shares the colour of the one before it in the queue: giant blocks
-    dig: L<3 ? 0 : Math.min(0.3+L*0.04, 0.85),   // how often the next busload belongs to a vehicle buried under others
-    bays: L<6 ? 5 : 4,
-    loopCap: Math.round(LOOP_K*Math.max(0.5, 0.8-0.014*L)),  // how many buddies the moving pavement takes at once
+    run: L<2 ? 0.3 : Math.min(0.45+L*0.02, 0.65), // chance a vehicle shares the colour of the one before it in the queue: giant blocks
+    dig: L<2 ? 0.15 : Math.min(0.55+L*0.04, 0.9),   // how often the next busload belongs to a vehicle buried under others
+    bays: L<3 ? 5 : 4,
+    loopCap: Math.round(LOOP_K*(L<2 ? 0.75 : Math.max(0.5, 0.62-0.01*L))),  // how many buddies the moving pavement takes at once
   };
 }
 const SIZES=[{len:1.5,cap:20},{len:2,cap:40},{len:3,cap:60}];
@@ -406,18 +406,24 @@ function genLevel(L){
     while(rem.length||held.length){
       const free=room-held.length, digs=[], outs=[];
       for(const v of rem){ const bl=blockers(v); if(!bl.length) outs.push(v); else if(bl.length+1<=free && bl.every(o=>!blockers(o).length)) digs.push([v,bl]); }
-      if(digs.length && r()<P.dig){ const [v,bl]=digs[Math.floor(r()*digs.length)]; for(const o of bl){ take(o); held.push(o); plan.push([placed.indexOf(o),'dig',boarded]); } take(v); seq.push(v); plan.push([placed.indexOf(v),'dig',boarded]); boarded+=v.cap; continue; }
+      if(digs.length && r()<P.dig){ const [v,bl]=digs[Math.floor(r()*digs.length)]; for(const o of bl){ take(o); held.push(o); o.park=seq.length; plan.push([placed.indexOf(o),'dig',boarded]); } take(v); v.park=seq.length; seq.push(v); plan.push([placed.indexOf(v),'dig',boarded]); boarded+=v.cap; continue; }
       if(held.length && (free<1 || r()<0.5 || !outs.length)){ const h=held.splice(Math.floor(r()*held.length),1)[0]; seq.push(h); boarded+=h.cap; continue; }
-      const v=outs[Math.floor(r()*outs.length)]; take(v); seq.push(v); plan.push([placed.indexOf(v),'out',boarded]); boarded+=v.cap;
+      const v=outs[Math.floor(r()*outs.length)]; take(v); v.park=seq.length; seq.push(v); plan.push([placed.indexOf(v),'out',boarded]); boarded+=v.cap;
     }
     // colours run along that order, so the crowd arrives in giant blocks of one colour
     const nC=Math.min(P.nColors, seq.length), off=Math.floor(r()*COLORS.length);
+    // two vehicles in bays at the same time never share a colour (or one would take the other's passengers)
+    seq.forEach((b,i)=>b.serve=i);
     let prev=-1;
-    seq.forEach((b,i)=>{ let c; if(i>0&&r()<P.run) c=prev; else { do c=Math.floor(r()*nC); while(c===prev&&nC>1); } prev=c;
-      b.color=(c+off)%COLORS.length; b.mystery=r()<P.mystery; });
+    seq.forEach((b,i)=>{
+      const taken=new Set(seq.slice(0,i).filter(o=>o.serve>=b.park).map(o=>o.c));
+      for(const o of seq.slice(i+1)) if(o.park<=b.serve && o.c!==undefined) taken.add(o.c);
+      const ok=[...Array(nC).keys()].filter(c=>!taken.has(c));
+      let c; if(i>0&&r()<P.run&&ok.includes(prev)) c=prev; else { const pool=ok.filter(x=>x!==prev); c=(pool.length?pool:ok.length?ok:[Math.floor(r()*nC)])[Math.floor(r()*(pool.length||ok.length||1))]; }
+      b.c=c; prev=c; b.color=(c+off)%COLORS.length; b.mystery=r()<P.mystery; });
     // two side queues top up the ring together: each busload is split between them, so they bring the same colour at once
     const lanes=[[],[]]; seq.forEach(b=>{ for(let k=0;k<b.cap;k++) lanes[k<b.cap/2?0:1].push(b.color); });
-    const buses=placed.map(({box,sweep,R,...b})=>b);
+    const buses=placed.map(({box,sweep,R,park,serve,c,...b})=>b);
     if(!bestLv||buses.length>bestLv.buses.length) bestLv={plan, cols:W, rows:H, shape:P.shape, buses, lanes, loopCap:P.loopCap, bays:P.bays};
     if(attempt>=7) break;
   }
