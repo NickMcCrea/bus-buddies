@@ -125,7 +125,7 @@ const DIRS = [[0,-1],[1,0],[0,1],[-1,0]];           // up, right, down, left
 const DIR_ANG = [-Math.PI/2, 0, Math.PI/2, Math.PI];
 const COLORS = ['#f2453d','#3fa7ff','#3ccf7a','#ffc93c','#a46bff','#ff8c42','#ff7ad9','#a0704f'];
 const MAX_BAYS = 7;
-const LOOP_MIN = +(new URLSearchParams(location.search).get('loopmin')||20);
+const LOOP_MIN = +(new URLSearchParams(location.search).get('loopmin')||50);
 
 function hexToRgb(h){ const n=parseInt(h.slice(1),16); return [n>>16&255,n>>8&255,n&255]; }
 function shade(h,f){ const [r,g,b]=hexToRgb(h); const t=f<0?0:255, p=Math.abs(f);
@@ -280,49 +280,68 @@ function buzz(ms){ if(navigator.vibrate) try{ navigator.vibrate(ms); }catch(e){}
 
 // ---------- levels ----------
 function levelParams(L){
-  const colorTable=[3,3,4,4,5,5,5,6,6,6,7,7,7,7,8];
+  const colorTable=[3,3,4,4,4,5,5,5,6,6,6,6,7,7,7];
   return {
-    cols:6,
-    rows: L<=2?6 : L<=5?7 : 8,
+    cols: L<=3?5:6,
+    rows: L<=2?6 : L<=6?7 : 8,
     nColors: L<=colorTable.length ? colorTable[L-1] : 8,
-    target: Math.min(4+Math.round(L*1.15), 16),
-    p3: Math.min(0.25+L*0.02, 0.5),
-    window: Math.min(4+L, 22),
-    bays: L<8 ? 5 : 4,
-    loopCap: Math.max(LOOP_MIN, 52-2*L),        // how many buddies fit on the pavement at once
+    target: Math.min(9+Math.round(L*0.6), 18),
+    p3: Math.min(0.3+L*0.02, 0.55),
+    greed: Math.min(0.3+L*0.05, 0.8),          // how hard the car park is built to box buses in
+    chunk: [8, 14+Math.min(L,12)],               // people arrive in colour groups of this size
+    window: Math.min(1+Math.floor(L/4), 3),      // how far groups get mixed up, counted in groups
+    bays: L<6 ? 5 : 4,
+    loopCap: Math.max(LOOP_MIN, 72-L),        // how many buddies fit on the moving pavement at once
+    lanes: L<3 ? 2 : 3,                          // waiting lines that feed the pavement
   };
 }
+const CAP={2:40, 3:60};
+function exitCells(b,cols,rows){ const [dx,dy]=DIRS[b.dir], c=[]; for(let x=b.hx+dx,y=b.hy+dy; x>=0&&y>=0&&x<cols&&y<rows; x+=dx,y+=dy) c.push(y*cols+x); return c; }
 function genLevel(L){
   const P=levelParams(L);
   for(let attempt=0; attempt<40; attempt++){
     const r=mulberry32(L*7919+attempt*104729+11);
     const {cols,rows}=P, occ=new Array(cols*rows).fill(-1), placed=[];
-    for(let a=0; a<4000 && placed.length<P.target; a++){
-      const len=r()<P.p3?3:2, dir=Math.floor(r()*4), [dx,dy]=DIRS[dir];
-      const hx=Math.floor(r()*cols), hy=Math.floor(r()*rows);
-      const cells=[]; let ok=true;
-      for(let i=0;i<len;i++){ const x=hx-dx*i, y=hy-dy*i;
-        if(x<0||y<0||x>=cols||y>=rows||occ[y*cols+x]>=0){ ok=false; break; } cells.push([x,y]); }
-      if(!ok) continue;
-      // its road out must be clear right now: buses placed later get removed first, so the lot is always solvable
-      for(let x=hx+dx,y=hy+dy; x>=0&&y>=0&&x<cols&&y<rows; x+=dx,y+=dy) if(occ[y*cols+x]>=0){ ok=false; break; }
-      if(!ok) continue;
-      for(const [x,y] of cells) occ[y*cols+x]=placed.length;
-      placed.push({hx,hy,dir,len,cap:len===3?16:10});
+    for(let step=0; step<P.target; step++){
+      // try many spots; prefer one that sits in other buses' way (those then have to wait for it)
+      let best=null, bestScore=-1;
+      for(let c=0;c<160;c++){
+        const len=r()<P.p3?3:2, dir=Math.floor(r()*4), [dx,dy]=DIRS[dir];
+        const hx=Math.floor(r()*cols), hy=Math.floor(r()*rows), cells=[]; let ok=true;
+        for(let i=0;i<len;i++){ const x=hx-dx*i, y=hy-dy*i;
+          if(x<0||y<0||x>=cols||y>=rows||occ[y*cols+x]>=0){ ok=false; break; } cells.push(y*cols+x); }
+        if(!ok) continue;
+        // its own road out must be clear right now: buses placed later leave first, so the lot is always solvable
+        const cand={hx,hy,dir,len};
+        if(exitCells(cand,cols,rows).some(k=>occ[k]>=0)) continue;
+        let blocks=0; for(const b of placed) if(exitCells(b,cols,rows).some(k=>cells.includes(k))) blocks++;
+        const score=r()<P.greed ? blocks+r()*0.9 : r();
+        if(score>bestScore){ bestScore=score; best={...cand,cells}; }
+      }
+      if(!best) break;
+      for(const k of best.cells) occ[k]=placed.length;
+      placed.push({hx:best.hx,hy:best.hy,dir:best.dir,len:best.len,cap:CAP[best.len]});
     }
-    if(placed.length < Math.min(P.target, 4)) continue;
+    if(placed.length < Math.min(P.target, 5)) continue;
     const order=placed.slice().reverse();              // a removal order that always works
     const nC=Math.min(P.nColors, order.length);
     const cols0=[]; for(let i=0;i<order.length;i++) cols0.push(i<nC?i:Math.floor(r()*nC));
     for(let i=cols0.length-1;i>0;i--){ const j=Math.floor(r()*(i+1)); [cols0[i],cols0[j]]=[cols0[j],cols0[i]]; }
     const off=Math.floor(r()*COLORS.length);           // so levels don't always start red/blue/green
     order.forEach((b,i)=>b.color=(cols0[i]+off)%COLORS.length);
-    const queue=[]; for(const b of order) for(let k=0;k<b.cap;k++) queue.push(b.color);
-    for(let pass=0; pass<2; pass++) for(let i=0;i<queue.length;i++){ const j=i+Math.floor(r()*P.window); if(j<queue.length) [queue[i],queue[j]]=[queue[j],queue[i]]; }
-    return {cols:P.cols, rows:P.rows, buses:placed, queue, loopCap:P.loopCap, bays:P.bays};
+    // people come in colour groups, in roughly the order the buses can get out, a little mixed up
+    const groups=[];
+    for(const b of order){ let left=b.cap; while(left>0){ const n=Math.min(left, P.chunk[0]+Math.floor(r()*(P.chunk[1]-P.chunk[0]+1))); groups.push([b.color,n]); left-=n; } }
+    for(let pass=0;pass<2;pass++) for(let i=0;i<groups.length;i++){ const j=i+Math.floor(r()*(P.window+1)); if(j<groups.length) [groups[i],groups[j]]=[groups[j],groups[i]]; }
+    const lanes=[]; for(let k=0;k<P.lanes;k++) lanes.push([]);
+    groups.forEach(([c,n],i)=>{ for(let k=0;k<n;k++) lanes[i%P.lanes].push(c); });
+    return {cols:P.cols, rows:P.rows, buses:placed, lanes, loopCap:P.loopCap, bays:P.bays};
   }
   throw new Error('level gen failed');
 }
+function waitingCount(){ let n=0; for(const l of G.lanes) n+=l.length; return n; }
+// the next n people waiting, taking each lane in turn
+function waitingPeek(n){ const out=[]; for(let i=0;out.length<n;i++){ let any=false; for(const l of G.lanes) if(i<l.length){ out.push(l[i]); any=true; } if(!any) break; } return out.slice(0,n); }
 
 // ---------- state ----------
 let G=null, LY=null;
@@ -331,7 +350,7 @@ function startLevel(L){
   G={ L, cols:lv.cols, rows:lv.rows,
     buses: lv.buses.map((b,i)=>({id:i, ...b, state:'lot', filled:0, reserved:0, shake:0, bump:null, x:0,y:0,ang:DIR_ANG[b.dir], scale:1, path:null, ps:0, bay:-1,
       intro:-0.15-i*0.045, pulse:0, flash:0})),
-    queue: lv.queue, total: lv.queue.length, loopCap: lv.loopCap, delivered:0,
+    lanes: lv.lanes, laneAnim: lv.lanes.map(()=>0), total: lv.lanes.reduce((a,l)=>a+l.length,0), loopCap: lv.loopCap, delivered:0, lastPop:0,
     baysOpen:lv.bays, bays:new Array(MAX_BAYS).fill(null),
     slots:null, offset:0, flyers:[], parts:[], texts:[], ripples:[],
     boost:{call:2, bay:1}, used:0, fast:false, hold:false, shake:0,
@@ -339,8 +358,8 @@ function startLevel(L){
   $('levelLabel').textContent='Level '+L; $('titleLvl').textContent='Level '+L;
   hideOverlay(); layout(); syncButtons(); syncProgress(); music.unduck();
   // the crowd is already out on the pavement, the front of it just reaching the bus stops
-  { const K=G.slots.length, h=Math.floor(LY.loop.sBottom/LY.sp)-1, n=Math.min(G.loopCap,K,G.queue.length);
-    for(let k=0;k<n;k++) G.slots[((h-k)%K+K)%K]=G.queue.shift(); }
+  { const K=G.slots.length, h=Math.floor(LY.loop.sBottom/LY.sp)-1, n=Math.min(G.loopCap,K);
+    for(let k=0,m=0;k<n;k++){ const lane=G.lanes[k%G.lanes.length]; if(!lane.length) continue; G.slots[((h-m)%K+K)%K]=lane.shift(); m++; } }
   sfx.vroom();
 }
 
@@ -368,9 +387,15 @@ function layout(){
   const bayScale=Math.min(bayH*0.9/(3*cs*0.92), bw*0.86/(cs*0.74));
   LY={pw,dpr,W,H,top,bottom,cs,lotX0,lotY0,lotX1:lotX0+lotW,lotY1,roadY,x0,x1,bw,bayY0,bayY1,bayH,loopY0,loopY1,rr,loop,K,sp:loop.P/K,bayScale,
       sideL:lotX0-cs*0.5, sideR:lotX0+lotW+cs*0.5, rw:cs*0.78};
+  { const pw=LY.pw, ix0=loop.x0+pw*0.9, ix1=loop.x1-loop.rr*0.55-pw*0.9, iy0=loop.y0+pw*0.95, iy1=loop.y1-pw*0.95, n=G.lanes.length;
+    LY.box={ix0,ix1,iy0,iy1}; LY.lanes=[];
+    for(let k=0;k<n;k++){ const y=iy0+(iy1-iy0)*(k+0.5)/n; let bi=0, bd=1e9;
+      loop.pts.forEach((pt,i)=>{ if(pt[0]>loop.x0+loop.rr) return; const d=Math.abs(pt[1]-y)+Math.abs(pt[0]-loop.x0)*0.5; if(d<bd){ bd=d; bi=i; } });
+      LY.lanes.push({y, gate:loop.S[bi], gx:loop.pts[bi][0], gy:loop.pts[bi][1]}); }
+    LY.lsp=Math.min(Math.max(10,cs*0.3), (iy1-iy0)/n*0.55); }
   const old=G.slots; G.slots=new Array(K).fill(-1);
   if(old){ const ps=old.filter(c=>c>=0); for(let i=0;i<Math.min(ps.length,K);i++) G.slots[i]=ps[i];
-    if(ps.length>K) G.queue.unshift(...ps.slice(K)); }
+    if(ps.length>K) G.lanes[0].unshift(...ps.slice(K)); }
   for(const b of G.buses){
     if(b.state==='lot') placeLotBus(b);
     else if(b.state==='driving'||b.state==='parked'){ b.state='parked'; const p=bayPos(b.bay); b.x=p.x; b.y=p.y; b.ang=-Math.PI/2; b.scale=bayScale; b.path=null; }
@@ -399,7 +424,6 @@ function loopPos(s){
 }
 function bayPos(j){ return {x:LY.x0+LY.bw*(j+0.5), y:(LY.bayY0+LY.bayY1)/2}; }
 function baySpot(j){ return LY.loop.sBottom + (LY.loop.x1-LY.rr - bayPos(j).x); }
-const GATE_S=6;
 function cellCenter(x,y){ return {x:LY.lotX0+(x+0.5)*LY.cs, y:LY.lotY0+(y+0.5)*LY.cs}; }
 function busCells(b){ const [dx,dy]=DIRS[b.dir], c=[]; for(let i=0;i<b.len;i++) c.push([b.hx-dx*i, b.hy-dy*i]); return c; }
 function placeLotBus(b){
@@ -446,25 +470,28 @@ function departBus(b){
 }
 
 // ---------- the buddies' loop ----------
-function seatLocal(b,k){
-  const cs=LY.cs, Lp=b.len*cs*0.92, Wp=cs*0.74, n=b.cap/2;
-  const usable=Lp-Wp*0.85, col=k>>1, row=k&1;
-  return {lx:-Lp/2+Wp*0.22+usable*(col+0.5)/n, ly:(row?1:-1)*Wp*0.17};
+function seatGrid(b){
+  const cs=LY.cs, Lp=b.len*cs*0.92, Wp=cs*0.74, usable=Lp-Wp*0.85, rows=3, cols=Math.max(4,Math.floor(usable/(Wp*0.19)));
+  return {Lp,Wp,usable,rows,cols,total:rows*cols,r:Math.min(Wp*0.095,usable/cols*0.5)};
 }
+function seatDot(g,d){ const col=Math.floor(d/g.rows), row=d%g.rows; return {lx:-g.Lp/2+g.Wp*0.22+g.usable*(col+0.5)/g.cols, ly:(row-1)*g.Wp*0.21}; }
+function seatLocal(b,k){ const g=seatGrid(b); return seatDot(g, Math.min(g.total-1, Math.floor(k*g.total/b.cap))); }
 function seatPos(b,k){
   const {lx,ly}=seatLocal(b,k), s=b.scale, c=Math.cos(b.ang), sn=Math.sin(b.ang);
   return {x:b.x+(lx*c-ly*sn)*s, y:b.y+(lx*sn+ly*c)*s-busHeight()*s};
 }
 function onLoop(){ let n=0; for(const c of G.slots) if(c>=0) n++; return n; }
 function stepLoop(dt){
-  const speed=LY.cs*(G.fast||G.hold?4.6:2.3), d=speed*dt, sp=LY.sp, P=LY.loop.P, prevOff=G.offset;
+  const speed=LY.cs*(G.fast||G.hold?8.5:5), d=speed*dt, sp=LY.sp, P=LY.loop.P, prevOff=G.offset;
   G.offset=(G.offset+d)%P;
   const crossed=(p,prev)=>((p-prev)%P+P)%P<d;
   const spots=[]; for(let j=0;j<G.baysOpen;j++){ const b=G.bays[j]; if(b&&b.state==='parked'&&b.reserved<b.cap) spots.push([baySpot(j),b]); }
+  let count=onLoop();
   for(let i=0;i<G.slots.length;i++){
     const prev=(prevOff+i*sp)%P;
     if(G.slots[i]<0){
-      if(G.queue.length && crossed(GATE_S,prev) && onLoop()<G.loopCap) G.slots[i]=G.queue.shift();
+      if(count<G.loopCap) for(let k=0;k<G.lanes.length;k++){ const lane=G.lanes[k];
+        if(lane.length && crossed(LY.lanes[k].gate,prev)){ G.slots[i]=lane.shift(); G.laneAnim[k]=1; count++; break; } }
       continue;
     }
     for(const [s,b] of spots){
@@ -500,8 +527,11 @@ function update(dt){
   }
   for(let i=G.flyers.length-1;i>=0;i--){
     const f=G.flyers[i]; f.t+=dt/0.24;
-    if(f.t>=1){ G.flyers.splice(i,1); f.bus.filled++; f.bus.pulse=1; sfx.pop(1+Math.round((f.bus.filled-1)/Math.max(1,f.bus.cap-1)*12)); if(f.bus.filled>=f.bus.cap) departBus(f.bus); }
+    if(f.t>=1){ G.flyers.splice(i,1); f.bus.filled++; f.bus.pulse=Math.max(f.bus.pulse,0.6);
+      if(G.time-G.lastPop>0.06){ G.lastPop=G.time; sfx.pop(1+Math.round((f.bus.filled-1)/Math.max(1,f.bus.cap-1)*12)); }
+      if(f.bus.filled>=f.bus.cap) departBus(f.bus); }
   }
+  for(let k=0;k<G.laneAnim.length;k++) G.laneAnim[k]=Math.max(0,G.laneAnim[k]-dt*9);
   for(let i=G.parts.length-1;i>=0;i--){ const p=G.parts[i]; p.t+=dt; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=p.g*dt; p.r+=p.vr*dt; if(p.t>p.life) G.parts.splice(i,1); }
   for(let i=G.texts.length-1;i>=0;i--){ const t=G.texts[i]; t.t+=dt; if(t.t>1.2) G.texts.splice(i,1); }
   for(let i=G.ripples.length-1;i>=0;i--){ const r=G.ripples[i]; r.t+=dt; if(r.t>0.4) G.ripples.splice(i,1); }
@@ -520,7 +550,7 @@ function isStuck(){
   const need=new Set(); for(let j=0;j<G.baysOpen;j++){ const b=G.bays[j]; if(b.reserved<b.cap) need.add(b.color); }
   if(G.slots.some(c=>need.has(c))) return false;
   const loopFull=onLoop()>=Math.min(G.loopCap,G.slots.length);
-  if(G.queue.length && !loopFull) return false;
+  if(waitingCount() && !loopFull) return false;
   return true;
 }
 
@@ -531,15 +561,20 @@ function callBuddies(){
   const need={}; let any=false;
   for(let j=0;j<G.baysOpen;j++){ const b=G.bays[j]; if(b){ need[b.color]=(need[b.color]||0)+(b.cap-b.reserved); any=true; } }
   if(!any){ toast('Send a bus to a bay first'); return false; }
-  const pool=G.slots.filter(c=>c>=0).concat(G.queue), front=[], rest=[];
-  for(const c of pool){ if(need[c]>0){ need[c]--; front.push(c); } else rest.push(c); }
-  if(!front.length){ toast('Nobody is waiting for those buses yet'); return false; }
+  const cap=Math.min(G.slots.length,G.loopCap), front=[], keepLoop=[];
+  for(const c of G.slots) if(c>=0){ if(need[c]>0){ need[c]--; front.push(c); } else keepLoop.push(c); }
+  const lanesBefore=G.lanes.map(l=>l.slice());
+  for(const lane of G.lanes){ const keep=[]; for(const c of lane){ if(need[c]>0&&front.length<cap){ need[c]--; front.push(c); } else keep.push(c); } lane.splice(0,lane.length,...keep); }
+  if(!front.length||front.length===G.slots.filter(c=>c>=0).length&&!keepLoop.length&&G.lanes.every((l,i)=>l.length===lanesBefore[i].length)){
+    G.lanes=lanesBefore; toast('Nobody is waiting for those buses yet'); return false; }
   G.boost.call--; G.used++;
   for(let i=0;i<G.slots.length;i++) G.slots[i]=-1;
   const K=G.slots.length, first=Math.floor(((LY.loop.sBottom - G.offset)%LY.loop.P+LY.loop.P)%LY.loop.P/LY.sp);
-  let n=0; for(const c of front){ if(n>=Math.min(K,G.loopCap)){ rest.push(c); continue; } G.slots[((first-n)%K+K)%K]=c; n++; }
-  G.queue=rest; sfx.magic(); buzz(20); resume(); syncButtons();
-  for(let i=0;i<K;i++) if(G.slots[i]>=0){ const p=loopPos(G.offset+i*LY.sp); burst(p.x,p.y,COLORS[G.slots[i]],4); }
+  const onto=front.concat(keepLoop), back=onto.splice(cap);
+  onto.forEach((c,n)=>{ G.slots[((first-n)%K+K)%K]=c; });
+  back.reverse().forEach((c,i)=>G.lanes[i%G.lanes.length].unshift(c));
+  sfx.magic(); buzz(20); resume(); syncButtons();
+  for(let i=0;i<K;i++) if(G.slots[i]>=0&&i%3===0){ const p=loopPos(G.offset+i*LY.sp); burst(p.x,p.y,COLORS[G.slots[i]],2); }
   return true;
 }
 function extraBay(){
@@ -742,27 +777,25 @@ function draw(){
   // bus stop marks where buddies hop on
   for(let j=0;j<G.baysOpen;j++){ const b=G.bays[j]; const p=loopPos(baySpot(j)); const on=b&&b.state==='parked';
     ctx.fillStyle=on?COLORS[b.color]:'#d9c8a6'; ctx.globalAlpha=on?0.4+0.15*Math.sin(G.time*5):0.5; ctx.beginPath(); ctx.arc(p.x,p.y,LY.pw*0.6,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1; }
-  // the gate and how full the pavement is
-  const gp=loopPos(GATE_S), full=onLoop()>=G.loopCap;
-  ctx.fillStyle='#fff'; rr(ctx,gp.x-6,gp.y-LY.pw*0.8,12,LY.pw*1.6,5); ctx.fill();
-  ctx.fillStyle=full?'#ff5a4a':'#3ccf7a'; ctx.beginPath(); ctx.arc(gp.x,gp.y,4.5,0,Math.PI*2); ctx.fill();
-  // inside the loop: who's coming next
-  const ix0=L.x0+L.rr*0.55+LY.pw*0.9, ix1=L.x1-L.rr*0.55-LY.pw*0.9, iy0=L.y0+LY.pw*0.95, iy1=L.y1-LY.pw*0.95;
-  if(iy1-iy0>26){
-    ctx.fillStyle='rgba(60,90,40,.18)'; rr(ctx,ix0,iy0+3,ix1-ix0,iy1-iy0,16); ctx.fill();
-    ctx.fillStyle='rgba(255,253,248,.9)'; rr(ctx,ix0,iy0,ix1-ix0,iy1-iy0,16); ctx.fill();
-    const r=clamp(Math.min(LY.pw*0.62,(iy1-iy0)*0.26),6,19), fs=Math.round(clamp(r*1.15,12,17));
-    const waiting=G.queue.length+onLoop();
-    ctx.font=`700 ${fs}px ${FONT}`; ctx.textBaseline='middle'; ctx.textAlign='left'; ctx.fillStyle='#3a2f52';
-    const ty=iy0+fs*0.95;
-    ctx.fillText(waiting? 'Next up' : 'Everyone is on board! 🎉', ix0+12, ty);
-    if(waiting){ ctx.textAlign='right'; ctx.fillStyle='#8a7fa0'; ctx.font=`600 ${Math.round(fs*0.85)}px ${FONT}`;
-      ctx.fillText(`${waiting} waiting · pavement ${onLoop()}/${G.loopCap}`, ix1-12, ty); }
-    const y=Math.min((ty+iy1)/2+r*0.25, iy1-r*1.1);
-    const n=Math.max(0,Math.floor((ix1-ix0-24)/(r*2.25)));
-    for(let i=0;i<Math.min(n,G.queue.length);i++){ const hop=Math.max(0,Math.sin(G.time*6-i*0.6))*r*0.12*(i<4?1:0);
-      drawBuddy(ctx,ix0+12+r+i*r*2.25, y, r, G.queue[i], {seed:i+G.queue.length, hop, look:-1}); }
-  }
+  // the waiting lines, each with a gate onto the pavement
+  const {ix0,ix1,iy0,iy1}=LY.box, full=onLoop()>=G.loopCap, lr=LY.lsp*0.46;
+  ctx.fillStyle='rgba(60,90,40,.16)'; rr(ctx,ix0,iy0+3,ix1-ix0,iy1-iy0,14); ctx.fill();
+  ctx.fillStyle='rgba(255,253,248,.82)'; rr(ctx,ix0,iy0,ix1-ix0,iy1-iy0,14); ctx.fill();
+  G.lanes.forEach((lane,k)=>{ const ln=LY.lanes[k], y=ln.y, hx=ix0+lr*1.6, tail=ix1-lr*3.2;
+    // rope and posts
+    ctx.strokeStyle='rgba(180,150,110,.5)'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(hx-lr,y+lr*1.15); ctx.lineTo(ix1-8,y+lr*1.15); ctx.stroke();
+    // gate light: green while there's room on the pavement
+    ctx.fillStyle='#fff'; rr(ctx,ln.gx-5,ln.gy-7,10,14,4); ctx.fill();
+    ctx.fillStyle=full||!lane.length?'#ff5a4a':'#3ccf7a'; ctx.beginPath(); ctx.arc(ln.gx,ln.gy,3.6,0,Math.PI*2); ctx.fill();
+    const fit=Math.max(0,Math.floor((tail-hx)/LY.lsp)), shift=G.laneAnim[k]*LY.lsp;
+    for(let i=Math.min(fit,lane.length)-1;i>=0;i--){ const x=hx+i*LY.lsp+shift;
+      drawBuddy(ctx,x,y,lr,lane[i],{seed:i*3+k, hop:Math.max(0,Math.sin(G.time*7-i*0.5))*lr*0.18*(i<6?1:0.3), look:-1}); }
+    if(lane.length>fit){ const t='+'+(lane.length-fit), fs=Math.round(clamp(lr*1.3,10,14));
+      ctx.font=`700 ${fs}px ${FONT}`; const w=ctx.measureText(t).width+10; ctx.fillStyle='#3a2f52'; rr(ctx,ix1-w-4,y-fs*0.7,w,fs*1.4,fs*0.7); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(t,ix1-4-w/2,y+1); }
+  });
+  { const t=`${onLoop()}/${G.loopCap}`, fs=12; ctx.font=`700 ${fs}px ${FONT}`; const w=ctx.measureText(t).width+18, cx=(LY.box.ix0+LY.box.ix1)/2, cy=LY.box.iy0;
+    ctx.fillStyle=full?'#ff6a55':'#fffdf8'; rr(ctx,cx-w/2,cy-10,w,20,10); ctx.fill(); ctx.fillStyle=full?'#fff':'#5d5372'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(t,cx,cy+1); }
   // buddies on the pavement
   const pr=Math.min(LY.sp*0.5,LY.pw*0.42);
   for(let i=0;i<G.slots.length;i++){ const c=G.slots[i]; if(c<0) continue;

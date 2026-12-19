@@ -6,7 +6,7 @@ A cosy colour-matching bus puzzle. No ads, no tracking, no accounts: one HTML fi
 
 - **Tap a bus** in the car park to drive it out. It needs a clear road ahead (follow its arrow).
   It drives round to a free **bay**.
-- **Buddies** walk round the pavement. When one passes a parked bus of their colour, they hop on.
+- **Buddies** wait in long lines in the middle and step onto the pavement while there's room (the counter shows how full it is). They walk round, and when one passes a parked bus of their colour, they hop on. Buses seat 40 or 60 and leave once full.
   A full bus toots and drives off.
 - Don't fill every bay with buses nobody on the pavement can board: that's **gridlock**.
 - **Hold the pavement** (or press *Speed up*) to hurry everyone along.
