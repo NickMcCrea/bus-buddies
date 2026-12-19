@@ -9,6 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#a8dc9c">
 <title>Bus Buddies</title>
+<meta name="claude:search" content="Bus Buddies is a cosy colour-matching puzzle game. Tap buses out of a jammed car park into bus stop bays, and cute round buddies walking round a pavement hop onto the bus of their colour. Bright cartoon look with endless levels, stars and free helpers, in the style of bus jam and traffic escape puzzles, with no ads.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -133,11 +134,13 @@ const easeOutBack=t=>{ const c=1.9; t=clamp(t,0,1)-1; return 1+(c+1)*t*t*t+c*t*t
 function angDiff(a,b){ let d=b-a; while(d>Math.PI)d-=2*Math.PI; while(d<-Math.PI)d+=2*Math.PI; return d; }
 
 // ---------- save ----------
+const mem={};
+const ls={ get(k){ try{ return localStorage.getItem(k); }catch(e){ return mem[k]??null; } }, set(k,v){ mem[k]=v; try{ localStorage.setItem(k,v); }catch(e){} } };
 const store = {
-  get level(){ return Math.max(1, parseInt(localStorage.getItem('bb.level')||'1',10)||1); },
-  set level(v){ localStorage.setItem('bb.level', String(v)); },
-  get sound(){ return localStorage.getItem('bb.sound')!=='off'; },
-  set sound(v){ localStorage.setItem('bb.sound', v?'on':'off'); },
+  get level(){ return Math.max(1, parseInt(ls.get('bb.level')||'1',10)||1); },
+  set level(v){ ls.set('bb.level', String(v)); },
+  get sound(){ return ls.get('bb.sound')!=='off'; },
+  set sound(v){ ls.set('bb.sound', v?'on':'off'); },
 };
 
 // ---------- sound (tiny synth, no files) ----------
@@ -725,7 +728,7 @@ $('btnBay').onclick=()=>{ audio(); if(G.mode==='play') extraBay(); };
 $('btnFast').onclick=()=>{ audio(); G.fast=!G.fast; syncButtons(); };
 $('btnPlay').onclick=()=>{ audio(); sfx.tap(); $('title').classList.add('hidden');
   const L=store.level; if(!G||G.L!==L||G.mode==='won'||G.mode==='stuck') startLevel(L); else if(G.mode==='paused') G.mode='play';
-  if(L===1 && !localStorage.getItem('bb.seenHelp')){ localStorage.setItem('bb.seenHelp','1'); showHelp(); } };
+  if(L===1 && !ls.get('bb.seenHelp')){ ls.set('bb.seenHelp','1'); showHelp(); } };
 addEventListener('resize', ()=>{ if(G) layout(); });
 document.addEventListener('gesturestart', e=>e.preventDefault());
 document.addEventListener('visibilitychange', ()=>{ if(document.hidden&&G) G.hold=false; });
