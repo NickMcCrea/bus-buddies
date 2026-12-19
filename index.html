@@ -35,7 +35,10 @@
   #levelFill { height:100%; width:0; background:linear-gradient(90deg,#ffb347,#ff7a59); border-radius:9px; transition:width .35s; }
   .round { width:42px; height:42px; border-radius:50%; font-size:19px; display:flex; align-items:center; justify-content:center; }
   .round svg { width:22px; height:22px; }
-  .round.off { opacity:.55; filter:grayscale(1); }
+  .round .slash { display:none; }
+  .round.off .slash { display:inline; }
+  .round.off .wave { display:none; }
+  .round.off { background:#f1e6e4; }
   .boost { position:relative; background:linear-gradient(#fffdf8,#f4ecdd); border-radius:20px; padding:7px 10px 8px; min-width:92px; font-weight:700; font-size:13.5px;
     box-shadow:0 4px 0 rgba(40,60,30,.28); display:flex; flex-direction:column; align-items:center; gap:0; }
   .boost .ico { font-size:22px; line-height:1.15; }
@@ -91,8 +94,8 @@
   <div class="pill" id="levelBox"><div id="levelLabel">Level 1</div><div id="levelBar"><div id="levelFill"></div></div></div>
   <div style="display:flex;gap:8px">
     <button class="round pill" id="btnRestart" title="Restart level"><svg viewBox="0 0 24 24" fill="none" stroke="#3a2f52" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4v5h5"/></svg></button>
-    <button class="round pill" id="btnMusic" title="Music">🎵</button>
-    <button class="round pill" id="btnSound" title="Sounds">🔊</button>
+    <button class="round pill" id="btnMusic" title="Music on/off" aria-label="Music"><svg viewBox="0 0 24 24" fill="none" stroke="#3a2f52" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3" fill="#3a2f52"/><circle cx="17" cy="16" r="3" fill="#3a2f52"/><path class="slash" d="M3 3l18 18" stroke="#ff5a4a" stroke-width="3"/></svg></button>
+    <button class="round pill" id="btnSound" title="Sounds on/off" aria-label="Sound effects"><svg viewBox="0 0 24 24" fill="none" stroke="#3a2f52" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="#3a2f52"/><path class="wave" d="M16.5 8.5a5 5 0 0 1 0 7"/><path class="wave" d="M19 6a8.5 8.5 0 0 1 0 12"/><path class="slash" d="M3 3l18 18" stroke="#ff5a4a" stroke-width="3"/></svg></button>
   </div>
 </header>
 <footer>
@@ -154,7 +157,7 @@ function buildGraph(ac){
   const g={ac};
   const comp=ac.createDynamicsCompressor();
   comp.threshold.value=-16; comp.knee.value=12; comp.ratio.value=4; comp.attack.value=0.003; comp.release.value=0.25;
-  g.master=ac.createGain(); g.master.gain.value=0.9; g.master.connect(comp); comp.connect(ac.destination);
+  g.master=ac.createGain(); g.master.gain.value=0.9; g.master.connect(comp); const out=ac.createGain(); out.gain.value=1.3; comp.connect(out); out.connect(ac.destination);
   // reverb: a decaying burst of noise as the room
   const len=Math.floor(ac.sampleRate*1.8), ir=ac.createBuffer(2,len,ac.sampleRate);
   for(let ch=0;ch<2;ch++){ const d=ir.getChannelData(ch); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3.2); }
@@ -227,17 +230,24 @@ function stepLen(step){ const s=60/SONG.bpm/4; return step%2===0?s*(1+SONG.swing
 
 // ---------- live audio ----------
 let AC=null, GR=null;
-function audio(){
-  if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)(); GR=buildGraph(AC); }catch(e){ AC=null; } }
-  if(AC&&AC.state==='suspended'&&!document.hidden) AC.resume();
-  return AC;
+function audio(){ return AC&&AC.state==='running'?AC:null; }
+// Phones only let sound start from inside a tap, so every tap makes sure sound is awake.
+function unlockAudio(){
+  if(document.hidden) return;
+  if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)(); GR=buildGraph(AC); }catch(e){ AC=null; return; } }
+  if(AC.state!=='running'){ try{ AC.resume(); }catch(e){} }
+  try{ const b=AC.createBuffer(1,1,22050), src=AC.createBufferSource(); src.buffer=b; src.connect(AC.destination); src.start(0); }catch(e){}
+  if(music.wanted&&store.music&&!music.playing) music.start();
 }
-const music={ playing:false, step:0, next:0, timer:0, level:0.55,
-  start(){ if(!store.music) return; const a=audio(); if(!a||this.playing) return; this.playing=true; this.step=0; this.next=a.currentTime+0.15;
-    GR.music.gain.cancelScheduledValues(a.currentTime); GR.music.gain.setTargetAtTime(this.level,a.currentTime,0.6);
+for(const ev of ['touchend','click','pointerup','keydown']) document.addEventListener(ev,unlockAudio,true);
+const music={ playing:false, step:0, next:0, timer:0, level:0.85, fresh:false,
+  wanted:false,
+  start(){ this.wanted=true; if(!store.music||this.playing||!AC) return; this.playing=true; this.step=0; this.fresh=true;
     this.timer=setInterval(()=>this.tick(),25); this.tick(); },
   stop(){ if(!this.playing) return; this.playing=false; clearInterval(this.timer); if(AC) GR.music.gain.setTargetAtTime(0,AC.currentTime,0.15); },
-  tick(){ if(!AC||AC.state!=='running') return; if(this.next<AC.currentTime) this.next=AC.currentTime+0.05;
+  tick(){ if(!AC) return; if(AC.state!=='running'){ if(!document.hidden) try{ AC.resume(); }catch(e){} return; }
+    if(this.fresh){ this.fresh=false; const t=AC.currentTime; this.next=t+0.1; GR.music.gain.cancelScheduledValues(t); GR.music.gain.setValueAtTime(0.0001,t); GR.music.gain.setTargetAtTime(this.level,t,0.5); }
+    if(this.next<AC.currentTime) this.next=AC.currentTime+0.05;
     while(this.next<AC.currentTime+0.15){ playStep(GR,GR.music,this.step,this.next); this.next+=stepLen(this.step); this.step=(this.step+1)%(16*8*SONG.order.length); } },
   duck(to,time){ if(!AC||!this.playing) return; const t=AC.currentTime; GR.music.gain.cancelScheduledValues(t); GR.music.gain.setTargetAtTime(this.level*to,t,0.08);
     if(time) GR.music.gain.setTargetAtTime(this.level,t+time,0.5); },
@@ -263,7 +273,8 @@ function makeSfx(g){ const d=g.sfx, now=()=>g.ac.currentTime+0.005; return {
 }; }
 let SFX=null;
 const sfx=new Proxy({},{ get:(_,k)=>(...a)=>{ if(!store.sound) return; if(!audio()) return; if(!SFX) SFX=makeSfx(GR); SFX[k](...a); } });
-document.addEventListener('visibilitychange',()=>{ if(!AC) return; if(document.hidden) AC.suspend(); else AC.resume(); });
+document.addEventListener('visibilitychange',()=>{ if(!AC) return; try{ if(document.hidden) AC.suspend(); else AC.resume(); }catch(e){} });
+addEventListener('pageshow',()=>{ if(AC&&!document.hidden) try{ AC.resume(); }catch(e){} });
 
 function buzz(ms){ if(navigator.vibrate) try{ navigator.vibrate(ms); }catch(e){} }
 
@@ -538,7 +549,7 @@ function syncButtons(){
   $('nCall').textContent=G.boost.call; $('btnCall').disabled=G.boost.call<=0;
   $('nBay').textContent=G.boost.bay; $('btnBay').disabled=G.boost.bay<=0||G.baysOpen>=MAX_BAYS;
   $('btnFast').classList.toggle('on',G.fast);
-  $('btnSound').textContent=store.sound?'🔊':'🔇'; $('btnMusic').classList.toggle('off',!store.music);
+  $('btnSound').classList.toggle('off',!store.sound); $('btnMusic').classList.toggle('off',!store.music);
 }
 function syncProgress(){ $('levelFill').style.width=(G.total?100*G.delivered/G.total:0)+'%'; }
 
@@ -810,7 +821,7 @@ function showTitle(){ $('titleLvl').textContent='Level '+store.level; $('title')
 
 // ---------- input ----------
 cv.addEventListener('pointerdown', e=>{
-  audio();
+  unlockAudio();
   if(G.mode!=='play') return;
   const x=e.clientX, y=e.clientY, cs=LY.cs;
   if(x>=LY.lotX0&&x<LY.lotX1&&y>=LY.lotY0&&y<LY.lotY1){
@@ -823,12 +834,12 @@ addEventListener('pointerup', ()=>{ G.hold=false; });
 addEventListener('pointercancel', ()=>{ G.hold=false; });
 $('btnRestart').onclick=()=>{ sfx.tap(); startLevel(G.L); };
 $('btnHome').onclick=()=>{ sfx.tap(); showTitle(); };
-$('btnSound').onclick=()=>{ store.sound=!store.sound; syncButtons(); sfx.tap(); };
-$('btnMusic').onclick=()=>{ store.music=!store.music; syncButtons(); if(store.music) music.start(); else music.stop(); };
+$('btnSound').onclick=()=>{ store.sound=!store.sound; syncButtons(); sfx.tap(); toast(store.sound?'Sounds on':'Sounds off'); };
+$('btnMusic').onclick=()=>{ store.music=!store.music; syncButtons(); if(store.music){ unlockAudio(); music.start(); } else music.stop(); toast(store.music?'Music on':'Music off'); };
 $('btnCall').onclick=()=>{ audio(); if(G.mode==='play') callBuddies(); };
 $('btnBay').onclick=()=>{ audio(); if(G.mode==='play') extraBay(); };
 $('btnFast').onclick=()=>{ audio(); G.fast=!G.fast; syncButtons(); };
-$('btnPlay').onclick=()=>{ audio(); sfx.tap(); music.start(); music.unduck(); $('title').classList.add('hidden');
+$('btnPlay').onclick=()=>{ unlockAudio(); sfx.tap(); music.start(); music.unduck(); $('title').classList.add('hidden');
   const L=store.level; if(!G||G.L!==L||G.mode==='won'||G.mode==='stuck') startLevel(L); else if(G.mode==='paused') G.mode='play';
   if(L===1 && !ls.get('bb.seenHelp')){ ls.set('bb.seenHelp','1'); showHelp(); } };
 addEventListener('resize', ()=>{ if(G) layout(); });
