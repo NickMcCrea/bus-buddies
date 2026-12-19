@@ -314,12 +314,13 @@ function levelParams(L0){
     sizes: [0.4,0.35,0.25],                      // car, van, long bus
     greed: Math.min(0.35+L*0.05, 0.85),          // how hard the car park is built to box vehicles in
     mystery: L<6 ? 0 : Math.min(0.06+(L-6)*0.01, 0.16),  // dark '?' buses: colour shown once they can drive out
-    run: Math.min(0.6+L*0.02, 0.8),              // chance a vehicle shares the colour of the one before it in the queue: giant blocks
-    dig: Math.min(0.5+L*0.04, 0.9),                // how often the next busload belongs to a vehicle buried under others
+    run: Math.min(0.1+L*0.01, 0.2),              // chance a vehicle shares the colour of the one before it in the queue: giant blocks
+    dig: 0.9,                                       // how often the next busload belongs to a vehicle buried under others
     bays: 4, tier,
-    variants: 12,
-    release: [0.15, 0.5],                        // how soon a vehicle dug out of the way gets its passengers
-    hard: L<2 ? 0.35 : L<3 ? 0.6 : L<5 ? 0.8 : 1,  // share of games a careless player should lose,
+    variants: 20,
+    active: 2, drift: 0.25,                      // colours in play at once, and how quickly the set changes
+    release: [0.08, 0.4],                         // how soon a vehicle dug out of the way gets its passengers
+    hard: L<2 ? 0.6 : 1,                          // share of games a careless player should lose,
   };
 }
 const SIZES=[{len:1.5,cap:16},{len:2,cap:24},{len:3,cap:32}];
@@ -431,7 +432,7 @@ function genLevel(L){
         for(const b of out){ rem.splice(rem.indexOf(b),1); seq.push(b); } }
       if(!rem.length){ order=seq; break; }
       const v=rem[Math.floor(r()*rem.length)];
-      const tries=[Math.PI, Math.PI/2, -Math.PI/2].map(d=>v.ua+d).sort(()=>r()-0.5);
+      const tries=[Math.PI, Math.PI/2, -Math.PI/2].map(d=>v.ua+d); for(let k=2;k>0;k--){ const j=Math.floor(r()*(k+1)); [tries[k],tries[j]]=[tries[j],tries[k]]; }
       let fixed=false;
       for(const a of tries){ const f=fits(v.ux,v.uy,a,v.len,v); if(!f) continue; const sw=obb(v.ux,v.uy,a,v.len,SWEEP);
         if(rem.some(o=>o!==v&&overlap(sw,o.box))) continue;
@@ -452,7 +453,8 @@ function genLevel(L){
     // It never needs more bays than there are, so a level can always be finished.
     const lot=placed.map(()=>true), cnt=under.map(u=>u.length), held=[], seq=[], room=P.bays-1, plan=[]; let boarded=0;
     const release=P.release[0]+r()*(P.release[1]-P.release[0]);
-    const take=v=>{ lot[v.i]=false; for(const k of over[v.i]) cnt[k]--; };
+    placed.forEach(v=>v.freeAt=cnt[v.i]?1e9:0);
+    const take=v=>{ lot[v.i]=false; for(const k of over[v.i]) if(!--cnt[k]&&lot[k]) placed[k].freeAt=seq.length; };
     let left=placed.length;
     while(left||held.length){
       const free=room-held.length, digs=[], outs=[];
@@ -466,18 +468,22 @@ function genLevel(L){
     const nC=Math.min(P.nColors, seq.length), off=Math.floor(r()*COLORS.length);
     // two vehicles in bays at the same time share a colour only if they are the same size (either can take the other's passengers)
     seq.forEach((b,i)=>{ b.serve=i; b.c=undefined; });
-    let prev=-1;
+    let prev=-1; const active=[...Array(nC).keys()]; for(let k=nC-1;k>0;k--){ const j=Math.floor(r()*(k+1)); [active[k],active[j]]=[active[j],active[k]]; } active.length=Math.min(P.active,nC);
     seq.forEach((b,i)=>{
       const taken=new Set(seq.slice(0,i).filter(o=>o.serve>=b.park&&o.cap!==b.cap).map(o=>o.c));
       for(const o of seq.slice(i+1)) if(o.park<=b.serve && o.c!==undefined && o.cap!==b.cap) taken.add(o.c);
       const ok=[...Array(nC).keys()].filter(c=>!taken.has(c));
-      let c; if(i>0&&r()<P.run&&ok.includes(prev)) c=prev; else { const pool=ok.filter(x=>x!==prev); c=(pool.length?pool:ok.length?ok:[Math.floor(r()*nC)])[Math.floor(r()*(pool.length||ok.length||1))]; }
+      // only a few colours are in play at a time, taking turns one busload each, and the set changes gradually:
+      // vehicles free to drive out early mostly belong to colours that come later, so you have to dig for the ones you need
+      if(i>0&&r()<P.drift){ const inn=[...Array(nC).keys()].filter(x=>!active.includes(x)); if(inn.length) active[Math.floor(r()*active.length)]=inn[Math.floor(r()*inn.length)]; }
+      let from=active.filter(x=>ok.includes(x)&&x!==prev); if(!from.length) from=active.filter(x=>ok.includes(x)); if(!from.length) from=ok.filter(x=>x!==prev); if(!from.length) from=ok.length?ok:[...Array(nC).keys()];
+      const c=(i>0&&r()<P.run&&ok.includes(prev)) ? prev : from[Math.floor(r()*from.length)];
       b.c=c; prev=c; b.color=(c+off)%COLORS.length; b.mystery=r()<P.mystery; });
-    const fail=greedyFails(seq, placed, under, over, P.bays, 110, r, 6);
+    const fail=greedyFails(seq, placed, under, over, P.bays, 180, r, 6);
     const score=Math.abs(fail-P.hard);
-    // each block of one colour comes down one of the two big queues, taking turns; ords keep the planned order between them
+    // the blocks come down the two big queues a few at a time, taking turns (so they reach the ring in order); ords keep the planned order between them
     const lanes=[[],[]], ords=[[],[]]; let li=1, prevC=-1, gi=0;
-    seq.forEach(b=>{ if(b.color!==prevC){ li=1-li; prevC=b.color; } for(let k=0;k<b.cap;k++){ lanes[li].push(b.color); ords[li].push(gi++); } });
+    let chunk=1e9; seq.forEach(b=>{ if(b.color!==prevC){ if(chunk>=90){ li=1-li; chunk=0; } prevC=b.color; } chunk+=b.cap; for(let k=0;k<b.cap;k++){ lanes[li].push(b.color); ords[li].push(gi++); } });
     const buses=placed.map(({box,sweep,R,park,serve,c,i,...b})=>b);
     if(!bestLv||score<bestLv.score-1e-9||(Math.abs(score-bestLv.score)<1e-9&&buses.length>bestLv.buses.length))
       bestLv={plan, cols:W, rows:H, shape:P.shape, buses, lanes, ords, bays:P.bays, score, fail};
