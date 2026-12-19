@@ -18,6 +18,10 @@ Free helpers on every level (no ads, ever):
 
 Finish a level without helpers for 3 stars. Progress is saved on the device.
 
+The 🎵 and 🔊 buttons switch the music and the sound effects on and off. Both are made live in the
+browser (an original tune, marimba and bells over a light swing beat), so there are no sound files.
+On an iPhone the ring/silent switch mutes them.
+
 ## Playing it
 
 Open `index.html` in a browser, or host the folder anywhere static (e.g. GitHub Pages).
@@ -28,7 +32,7 @@ visit it works offline.
 
 ## Files
 
-- `index.html`: the whole game (canvas, synthesised sounds, the Fredoka font embedded)
+- `index.html`: the whole game (canvas, synthesised music and sounds, the Fredoka font embedded)
 - `manifest.webmanifest`, `sw.js`, `icon-*.png`: home-screen app and offline support
 - `FONT-LICENSE-OFL.txt`: Fredoka's licence (SIL Open Font License)
 

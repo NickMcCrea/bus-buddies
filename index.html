@@ -35,6 +35,7 @@
   #levelFill { height:100%; width:0; background:linear-gradient(90deg,#ffb347,#ff7a59); border-radius:9px; transition:width .35s; }
   .round { width:42px; height:42px; border-radius:50%; font-size:19px; display:flex; align-items:center; justify-content:center; }
   .round svg { width:22px; height:22px; }
+  .round.off { opacity:.55; filter:grayscale(1); }
   .boost { position:relative; background:linear-gradient(#fffdf8,#f4ecdd); border-radius:20px; padding:7px 10px 8px; min-width:92px; font-weight:700; font-size:13.5px;
     box-shadow:0 4px 0 rgba(40,60,30,.28); display:flex; flex-direction:column; align-items:center; gap:0; }
   .boost .ico { font-size:22px; line-height:1.15; }
@@ -90,7 +91,8 @@
   <div class="pill" id="levelBox"><div id="levelLabel">Level 1</div><div id="levelBar"><div id="levelFill"></div></div></div>
   <div style="display:flex;gap:8px">
     <button class="round pill" id="btnRestart" title="Restart level"><svg viewBox="0 0 24 24" fill="none" stroke="#3a2f52" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4v5h5"/></svg></button>
-    <button class="round pill" id="btnSound" title="Sound">🔊</button>
+    <button class="round pill" id="btnMusic" title="Music">🎵</button>
+    <button class="round pill" id="btnSound" title="Sounds">🔊</button>
   </div>
 </header>
 <footer>
@@ -141,29 +143,128 @@ const store = {
   set level(v){ ls.set('bb.level', String(v)); },
   get sound(){ return ls.get('bb.sound')!=='off'; },
   set sound(v){ ls.set('bb.sound', v?'on':'off'); },
+  get music(){ return ls.get('bb.music')!=='off'; },
+  set music(v){ ls.set('bb.music', v?'on':'off'); },
 };
 
-// ---------- sound (tiny synth, no files) ----------
-let AC=null;
-function audio(){ if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} } if(AC&&AC.state==='suspended') AC.resume(); return AC; }
-function tone(freq, dur, type='sine', vol=0.15, when=0, slide=0){
-  if(!store.sound) return; const a=audio(); if(!a) return;
-  const t=a.currentTime+when, o=a.createOscillator(), g=a.createGain();
-  o.type=type; o.frequency.setValueAtTime(freq,t); if(slide) o.frequency.exponentialRampToValueAtTime(freq*slide,t+dur);
-  g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(vol,t+0.012); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
-  o.connect(g).connect(a.destination); o.start(t); o.stop(t+dur+0.02);
+// ---------- sound and music (all made here, no files) ----------
+// One graph: sound effects and music each have a bus, both feed a soft room reverb and a compressor.
+const mtof=m=>440*Math.pow(2,(m-69)/12);
+function buildGraph(ac){
+  const g={ac};
+  const comp=ac.createDynamicsCompressor();
+  comp.threshold.value=-16; comp.knee.value=12; comp.ratio.value=4; comp.attack.value=0.003; comp.release.value=0.25;
+  g.master=ac.createGain(); g.master.gain.value=0.9; g.master.connect(comp); comp.connect(ac.destination);
+  // reverb: a decaying burst of noise as the room
+  const len=Math.floor(ac.sampleRate*1.8), ir=ac.createBuffer(2,len,ac.sampleRate);
+  for(let ch=0;ch<2;ch++){ const d=ir.getChannelData(ch); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3.2); }
+  g.verb=ac.createConvolver(); g.verb.buffer=ir;
+  const vg=ac.createGain(); vg.gain.value=0.32; g.verb.connect(vg); vg.connect(g.master);
+  g.music=ac.createGain(); g.music.gain.value=0; g.music.connect(g.master);
+  g.sfx=ac.createGain(); g.sfx.gain.value=store.sound?1:0; g.sfx.connect(g.master);
+  const nl=ac.sampleRate; g.noise=ac.createBuffer(1,nl,ac.sampleRate); const nd=g.noise.getChannelData(0); for(let i=0;i<nl;i++) nd[i]=Math.random()*2-1;
+  return g;
 }
-const sfx = {
-  tap(){ tone(520,0.08,'triangle',0.12,0,1.6); },
-  vroom(){ tone(110,0.35,'sawtooth',0.04,0,2.2); tone(620,0.07,'triangle',0.1,0,1.5); },
-  bump(){ tone(140,0.14,'square',0.07,0,0.6); },
-  pop(n){ tone(620+n*75,0.09,'sine',0.13,0,1.35); },
-  horn(){ tone(392,0.14,'square',0.05); tone(494,0.2,'square',0.05,0.15); },
-  win(){ [523,659,784,1047,1319].forEach((f,i)=>tone(f,0.28,'triangle',0.13,i*0.1)); },
-  sad(){ tone(330,0.3,'triangle',0.12,0,0.7); tone(247,0.45,'triangle',0.12,0.25,0.7); },
-  magic(){ [880,1175,1568,2093].forEach((f,i)=>tone(f,0.16,'sine',0.09,i*0.05)); },
-  star(i){ tone(784*Math.pow(1.26,i),0.25,'triangle',0.12); },
+function env(g,t,peak,attack,decay){ const n=g.ac.createGain(); n.gain.setValueAtTime(0.0001,t); n.gain.exponentialRampToValueAtTime(peak,t+attack); n.gain.exponentialRampToValueAtTime(0.0001,t+attack+decay); return n; }
+function route(g,node,dest,verb){ node.connect(dest); if(verb){ const s=g.ac.createGain(); s.gain.value=verb; node.connect(s); s.connect(g.verb); } }
+function osc(g,type,f,t,dur,to,f2,slide){ const o=g.ac.createOscillator(); o.type=type; o.frequency.setValueAtTime(f,t);
+  if(f2) o.frequency.exponentialRampToValueAtTime(f2,t+(slide||dur)); o.connect(to); o.start(t); o.stop(t+dur+0.05); return o; }
+function noise(g,t,dur,to){ const s=g.ac.createBufferSource(); s.buffer=g.noise; s.connect(to); s.start(t,Math.random()*0.5); s.stop(t+dur+0.05); return s; }
+function filt(g,type,f,q,to){ const b=g.ac.createBiquadFilter(); b.type=type; b.frequency.value=f; if(q) b.Q.value=q; b.connect(to); return b; }
+
+const INST={
+  marimba(g,d,t,m,v=1,verb=0.3){ const f=mtof(m);
+    const e=env(g,t,0.2*v,0.004,0.6); route(g,e,d,verb); osc(g,'sine',f,t,0.65,e);
+    const e2=env(g,t,0.05*v,0.002,0.08); route(g,e2,d,0); osc(g,'sine',f*3.93,t,0.1,e2); },
+  bell(g,d,t,m,v=1,verb=0.55){ const f=mtof(m);
+    const e=env(g,t,0.09*v,0.003,1.5); route(g,e,d,verb); osc(g,'sine',f,t,1.6,e);
+    const e2=env(g,t,0.03*v,0.002,0.7); route(g,e2,d,verb); osc(g,'sine',f*2.76,t,0.8,e2);
+    const e3=env(g,t,0.015*v,0.001,0.25); route(g,e3,d,verb); osc(g,'sine',f*5.4,t,0.3,e3); },
+  keys(g,d,t,m,v=1){ const f=mtof(m);
+    const e=env(g,t,0.06*v,0.008,0.5); route(g,e,d,0.25); const lp=filt(g,'lowpass',2200,0,e); osc(g,'triangle',f,t,0.55,lp);
+    const e2=env(g,t,0.018*v,0.004,0.25); route(g,e2,d,0.2); osc(g,'sine',f*2,t,0.3,e2); },
+  bass(g,d,t,m,v=1){ const f=mtof(m);
+    const e=env(g,t,0.2*v,0.006,0.32); route(g,e,d,0); const lp=filt(g,'lowpass',850,0,e); osc(g,'triangle',f,t,0.36,lp); osc(g,'sine',f*2,t,0.2,lp); },
+  shaker(g,d,t,v=1){ const e=env(g,t,0.045*v,0.003,0.05); route(g,e,d,0.1); noise(g,t,0.07,filt(g,'highpass',6500,0,e)); },
+  kick(g,d,t,v=1){ const e=env(g,t,0.32*v,0.003,0.2); route(g,e,d,0); osc(g,'sine',150,t,0.22,e,48,0.13); },
+  snap(g,d,t,v=1){ const e=env(g,t,0.1*v,0.002,0.1); route(g,e,d,0.25); noise(g,t,0.12,filt(g,'bandpass',1900,0.9,e)); },
 };
+
+// ---------- the song: "Bus Buddies", F major, a little swing ----------
+const SONG={ bpm:100, swing:0.16,
+  chords:{ F:{b:53,n:[57,60,65]}, C:{b:48,n:[55,60,64]}, Dm:{b:50,n:[57,62,65]}, Bb:{b:46,n:[58,62,65]}, Gm:{b:55,n:[55,58,62]}, Am:{b:45,n:[57,60,64]} },
+  A:['F','C','Dm','Bb','F','C','Bb','C'],
+  B:['Bb','F','C','Dm','Bb','F','Gm','C'],
+  tune:[ // melody for the A section: [step, note] per bar
+    [[0,72],[2,69],[4,65],[6,69],[8,72],[10,74],[12,72]],
+    [[0,67],[2,72],[4,76],[6,74],[8,72],[12,67]],
+    [[0,69],[2,74],[4,77],[6,76],[8,74],[10,72],[12,69]],
+    [[0,70],[2,74],[4,72],[6,70],[8,69],[12,67],[14,69]],
+    [[0,72],[2,69],[4,65],[6,69],[8,72],[10,74],[12,77]],
+    [[0,76],[2,74],[4,72],[6,74],[8,76],[12,79]],
+    [[0,77],[3,74],[6,72],[8,70],[10,72],[12,74]],
+    [[0,72],[4,67],[8,70],[10,69],[12,67],[14,64]] ],
+  // the order sections play in: A with the tune, B with bells, A again with both, then a quiet breather
+  order:[['A','tune'],['B','bells'],['A','tune+bells'],['B','soft']],
+};
+function playStep(g,d,step,t){
+  const bar=Math.floor(step/16), s=step%16, sec=SONG.order[Math.floor(bar/8)%SONG.order.length], name=SONG[sec[0]][bar%8], ch=SONG.chords[name], style=sec[1];
+  const soft=style==='soft';
+  // drums
+  if(!soft){ if(s===0||s===8||(style==='bells'&&s===10)) INST.kick(g,d,t,s===0?1:0.75); if(s===4||s===12) INST.snap(g,d,t,0.7); }
+  if(s%2===0) INST.shaker(g,d,t,(s%4===2?1:0.55)*(soft?0.6:1));
+  // bass
+  const bassHits={0:0,7:0,8:7,14:0}; if(s in bassHits) INST.bass(g,d,t,ch.b+bassHits[s],s===0?1:0.75);
+  // chord stabs on the backbeat
+  if(s===4||s===12) for(const n of ch.n) INST.keys(g,d,t,n,0.9);
+  if(s===10&&!soft) for(const n of ch.n) INST.keys(g,d,t,n,0.45);
+  // tune
+  if(style.includes('tune')) for(const [st,n] of SONG.tune[bar%8]) if(st===s) INST.marimba(g,d,t,n,1);
+  if(style.includes('bells')||soft){ const pat={0:2,6:1,10:0}; if(s in pat) INST.bell(g,d,t,ch.n[pat[s]]+12+(style==='tune+bells'?12:0),style==='tune+bells'?0.5:1); }
+  if(style==='bells'&&s%4===2) INST.marimba(g,d,t,ch.n[(s>>2)%3]+12,0.4,0.2);
+}
+function stepLen(step){ const s=60/SONG.bpm/4; return step%2===0?s*(1+SONG.swing):s*(1-SONG.swing); }
+
+// ---------- live audio ----------
+let AC=null, GR=null;
+function audio(){
+  if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)(); GR=buildGraph(AC); }catch(e){ AC=null; } }
+  if(AC&&AC.state==='suspended'&&!document.hidden) AC.resume();
+  return AC;
+}
+const music={ playing:false, step:0, next:0, timer:0, level:0.55,
+  start(){ if(!store.music) return; const a=audio(); if(!a||this.playing) return; this.playing=true; this.step=0; this.next=a.currentTime+0.15;
+    GR.music.gain.cancelScheduledValues(a.currentTime); GR.music.gain.setTargetAtTime(this.level,a.currentTime,0.6);
+    this.timer=setInterval(()=>this.tick(),25); this.tick(); },
+  stop(){ if(!this.playing) return; this.playing=false; clearInterval(this.timer); if(AC) GR.music.gain.setTargetAtTime(0,AC.currentTime,0.15); },
+  tick(){ if(!AC||AC.state!=='running') return; if(this.next<AC.currentTime) this.next=AC.currentTime+0.05;
+    while(this.next<AC.currentTime+0.15){ playStep(GR,GR.music,this.step,this.next); this.next+=stepLen(this.step); this.step=(this.step+1)%(16*8*SONG.order.length); } },
+  duck(to,time){ if(!AC||!this.playing) return; const t=AC.currentTime; GR.music.gain.cancelScheduledValues(t); GR.music.gain.setTargetAtTime(this.level*to,t,0.08);
+    if(time) GR.music.gain.setTargetAtTime(this.level,t+time,0.5); },
+  unduck(){ this.duck(1,0); },
+};
+const PENTA=[65,67,69,72,74,77,79,81,84];
+function makeSfx(g){ const d=g.sfx, now=()=>g.ac.currentTime+0.005; return {
+  tap(){ INST.marimba(g,d,now(),84,0.55,0.1); },
+  vroom(){ const t=now(), e=env(g,t,0.12,0.02,0.4); route(g,e,d,0.05); const lp=filt(g,'lowpass',650,2,e); lp.frequency.exponentialRampToValueAtTime(1400,t+0.35);
+    osc(g,'sawtooth',62,t,0.45,lp,125,0.35); osc(g,'sawtooth',62*1.01,t,0.45,lp,127,0.35); INST.marimba(g,d,t,79,0.4,0.1); },
+  bump(){ const t=now(); INST.kick(g,d,t,0.9); const e=env(g,t,0.12,0.002,0.08); route(g,e,d,0); noise(g,t,0.1,filt(g,'lowpass',500,0,e)); INST.marimba(g,d,t,50,0.5,0); },
+  pop(n){ const t=now(), m=PENTA[(n-1)%PENTA.length], f=mtof(m); const e=env(g,t,0.16,0.004,0.16); route(g,e,d,0.25); osc(g,'sine',f*0.6,t,0.2,e,f,0.05);
+    INST.marimba(g,d,t,m+12,0.35,0.2); },
+  horn(){ const t=now(); for(const [dt,len] of [[0,0.13],[0.2,0.24]]){ const a=t+dt, e=g.ac.createGain(); e.gain.setValueAtTime(0.0001,a); e.gain.exponentialRampToValueAtTime(0.07,a+0.02);
+      e.gain.setValueAtTime(0.07,a+len); e.gain.exponentialRampToValueAtTime(0.0001,a+len+0.08); route(g,e,d,0.15); const lp=filt(g,'lowpass',1600,1,e);
+      for(const f of [392,494]){ osc(g,'sawtooth',f,a,len+0.1,lp); osc(g,'square',f*1.003,a,len+0.1,lp); } } },
+  win(){ const t=now(); [65,69,72,77,81,84].forEach((m,i)=>INST.marimba(g,d,t+i*0.09,m,1,0.35)); INST.bell(g,d,t+0.55,89,1.4); INST.bell(g,d,t+0.55,84,1);
+    for(let i=0;i<10;i++) INST.shaker(g,d,t+i*0.05,1-i*0.08); },
+  star(i){ INST.bell(g,d,now(),[77,81,84][i]||84,1.3); },
+  sad(){ const t=now(); [[0,67],[0.3,66],[0.6,65]].forEach(([dt,m])=>INST.keys(g,d,t+dt,m,1.6));
+    const e=env(g,t+0.9,0.08,0.01,0.9); route(g,e,d,0.3); const lp=filt(g,'lowpass',1800,0,e); osc(g,'triangle',mtof(64),t+0.9,1,lp,mtof(60),0.9); },
+  magic(){ const t=now(); [72,74,77,79,81,84,86,89].forEach((m,i)=>INST.bell(g,d,t+i*0.045,m,0.8)); },
+}; }
+let SFX=null;
+const sfx=new Proxy({},{ get:(_,k)=>(...a)=>{ if(!store.sound) return; if(!audio()) return; if(!SFX) SFX=makeSfx(GR); SFX[k](...a); } });
+document.addEventListener('visibilitychange',()=>{ if(!AC) return; if(document.hidden) AC.suspend(); else AC.resume(); });
+
 function buzz(ms){ if(navigator.vibrate) try{ navigator.vibrate(ms); }catch(e){} }
 
 // ---------- levels ----------
@@ -225,7 +326,7 @@ function startLevel(L){
     boost:{call:2, bay:1}, used:0, fast:false, hold:false, shake:0,
     mode:'play', stuckT:0, time:0 };
   $('levelLabel').textContent='Level '+L; $('titleLvl').textContent='Level '+L;
-  hideOverlay(); layout(); syncButtons(); syncProgress();
+  hideOverlay(); layout(); syncButtons(); syncProgress(); music.unduck();
   sfx.vroom();
 }
 
@@ -393,8 +494,8 @@ function update(dt){
 
   if(G.mode==='play'){
     const left=G.buses.filter(b=>b.state!=='gone').length;
-    if(left===0 && G.flyers.length===0){ G.mode='won'; sfx.win(); buzz([20,50,20,50,40]); confetti(); setTimeout(showWin,1000); store.level=G.L+1; }
-    else if(isStuck()){ G.stuckT+=dt; if(G.stuckT>1.3){ G.mode='stuck'; G.shake=0.45; sfx.sad(); buzz([60,40,60]); setTimeout(showStuck,450); } }
+    if(left===0 && G.flyers.length===0){ G.mode='won'; sfx.win(); music.duck(0.3,3.5); buzz([20,50,20,50,40]); confetti(); setTimeout(showWin,1000); store.level=G.L+1; }
+    else if(isStuck()){ G.stuckT+=dt; if(G.stuckT>1.3){ G.mode='stuck'; G.shake=0.45; sfx.sad(); music.duck(0.35); buzz([60,40,60]); setTimeout(showStuck,450); } }
     else G.stuckT=0;
   }
 }
@@ -432,12 +533,12 @@ function extraBay(){
   G.boost.bay--; G.used++; G.baysOpen++; sfx.magic(); buzz(20); resume(); syncButtons(); renderStatic();
   const p=bayPos(G.baysOpen-1); burst(p.x,p.y,'#ffd23f',18); floatText(p.x,LY.bayY0-4,'New bay!',3);
 }
-function resume(){ if(G.mode==='stuck'){ G.mode='play'; G.stuckT=0; hideOverlay(); } }
+function resume(){ if(G.mode==='stuck'){ G.mode='play'; G.stuckT=0; hideOverlay(); music.unduck(); } }
 function syncButtons(){
   $('nCall').textContent=G.boost.call; $('btnCall').disabled=G.boost.call<=0;
   $('nBay').textContent=G.boost.bay; $('btnBay').disabled=G.boost.bay<=0||G.baysOpen>=MAX_BAYS;
   $('btnFast').classList.toggle('on',G.fast);
-  $('btnSound').textContent=store.sound?'🔊':'🔈';
+  $('btnSound').textContent=store.sound?'🔊':'🔇'; $('btnMusic').classList.toggle('off',!store.music);
 }
 function syncProgress(){ $('levelFill').style.width=(G.total?100*G.delivered/G.total:0)+'%'; }
 
@@ -723,10 +824,11 @@ addEventListener('pointercancel', ()=>{ G.hold=false; });
 $('btnRestart').onclick=()=>{ sfx.tap(); startLevel(G.L); };
 $('btnHome').onclick=()=>{ sfx.tap(); showTitle(); };
 $('btnSound').onclick=()=>{ store.sound=!store.sound; syncButtons(); sfx.tap(); };
+$('btnMusic').onclick=()=>{ store.music=!store.music; syncButtons(); if(store.music) music.start(); else music.stop(); };
 $('btnCall').onclick=()=>{ audio(); if(G.mode==='play') callBuddies(); };
 $('btnBay').onclick=()=>{ audio(); if(G.mode==='play') extraBay(); };
 $('btnFast').onclick=()=>{ audio(); G.fast=!G.fast; syncButtons(); };
-$('btnPlay').onclick=()=>{ audio(); sfx.tap(); $('title').classList.add('hidden');
+$('btnPlay').onclick=()=>{ audio(); sfx.tap(); music.start(); music.unduck(); $('title').classList.add('hidden');
   const L=store.level; if(!G||G.L!==L||G.mode==='won'||G.mode==='stuck') startLevel(L); else if(G.mode==='paused') G.mode='play';
   if(L===1 && !ls.get('bb.seenHelp')){ ls.set('bb.seenHelp','1'); showHelp(); } };
 addEventListener('resize', ()=>{ if(G) layout(); });
