@@ -47,7 +47,7 @@
   .boost:disabled { opacity:.5; filter:grayscale(.6); }
   .boost.on { background:linear-gradient(#fff3b0,#ffd95a); }
   @media (max-width:400px) { .boost { min-width:84px; font-size:12.5px; padding:6px 8px 7px; } .round { width:38px; height:38px; } #levelBox { min-width:104px; } }
-  #overlay { position:fixed; inset:0; z-index:5; display:flex; align-items:center; justify-content:center; background:rgba(45,35,80,.32);
+  #overlay { position:fixed; inset:0; z-index:8; display:flex; align-items:center; justify-content:center; background:rgba(45,35,80,.32);
     -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px); animation:fade .25s; }
   #overlay.hidden { display:none; }
   @keyframes fade { from { opacity:0 } }
@@ -82,6 +82,15 @@
     box-shadow:0 6px 0 var(--accent-d), 0 14px 26px rgba(217,87,58,.35); animation:pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { transform:scale(1.05); } }
   #title .lvl { font-size:15px; color:#4b6a3f; }
+  #title .more { display:flex; gap:10px; margin-top:8px; }
+  #title .more button { background:rgba(255,253,248,.92); color:var(--ink); font-weight:700; font-size:16px; padding:9px 18px; border-radius:16px; box-shadow:0 4px 0 rgba(40,60,30,.25); }
+  #title .more button.quiet { background:rgba(255,253,248,.55); color:#5d5372; }
+  .levels { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; max-height:min(52vh,420px); overflow-y:auto; padding:4px 2px 10px; margin:6px 0 14px; -webkit-overflow-scrolling:touch; }
+  .levels button.tile { padding:8px 0 6px; border-radius:16px; font-size:21px; background:linear-gradient(#7cbcff,#4c9cf5); box-shadow:0 4px 0 var(--blue-d); display:flex; flex-direction:column; align-items:center; gap:1px; }
+  .levels button.tile.now { background:linear-gradient(#ff9470,#ff6d4c); box-shadow:0 4px 0 var(--accent-d); }
+  .levels button.tile.locked { background:#e6deee; color:#b3a8c2; box-shadow:0 4px 0 #cfc3dc; text-shadow:none; font-size:18px; }
+  .levels .st { font-size:10px; letter-spacing:1px; line-height:1; color:#ffe27a; text-shadow:0 1px 0 rgba(0,0,0,.2); min-height:10px; }
+  .levels .st i { font-style:normal; color:rgba(255,255,255,.35); }
   #toast { position:fixed; left:50%; top:38%; transform:translate(-50%,-50%) scale(.9); z-index:4; background:rgba(58,47,82,.92); color:#fff;
     padding:10px 18px; border-radius:999px; font-weight:700; font-size:16px; opacity:0; transition:opacity .2s, transform .2s; pointer-events:none; white-space:nowrap; }
   #toast.show { opacity:1; transform:translate(-50%,-50%) scale(1); }
@@ -110,6 +119,7 @@
   <div class="sub">Get every buddy home 💛</div>
   <button class="play" id="btnPlay">Play</button>
   <div class="lvl" id="titleLvl">Level 1</div>
+  <div class="more"><button id="btnLevels">🗺️ Levels</button><button class="quiet" id="btnReset">↺ Start over</button></div>
 </div>
 <div id="toast"></div>
 
@@ -146,6 +156,10 @@ const ls={ get(k){ try{ return localStorage.getItem(k); }catch(e){ return mem[k]
 const store = {
   get level(){ return Math.max(1, parseInt(ls.get('bb.level')||'1',10)||1); },
   set level(v){ ls.set('bb.level', String(v)); },
+  get best(){ return Math.max(this.level, parseInt(ls.get('bb.best')||'1',10)||1); },
+  set best(v){ ls.set('bb.best', String(v)); },
+  get stars(){ try{ return JSON.parse(ls.get('bb.stars')||'{}')||{}; }catch(e){ return {}; } },
+  set stars(v){ ls.set('bb.stars', JSON.stringify(v)); },
   get sound(){ return ls.get('bb.sound')!=='off'; },
   set sound(v){ ls.set('bb.sound', v?'on':'off'); },
   get music(){ return ls.get('bb.music')!=='off'; },
@@ -619,7 +633,8 @@ function update(dt){
 
   if(G.mode==='play'){
     const left=G.buses.filter(b=>b.state!=='gone').length;
-    if(left===0 && G.flyers.length===0){ G.mode='won'; sfx.win(); music.duck(0.3,3.5); buzz([20,50,20,50,40]); confetti(); setTimeout(showWin,1000); store.level=G.L+1; }
+    if(left===0 && G.flyers.length===0){ G.mode='won'; sfx.win(); music.duck(0.3,3.5); buzz([20,50,20,50,40]); confetti(); setTimeout(showWin,1000); store.level=G.L+1; store.best=Math.max(store.best,G.L+1);
+      { const st=store.stars, n=G.used===0?3:G.used===1?2:1; if(!(st[G.L]>=n)){ st[G.L]=n; store.stars=st; } } }
     else if(isStuck()){ G.stuckT+=dt; if(G.stuckT>1.3){ G.mode='stuck'; G.shake=0.45; sfx.sad(); music.duck(0.35); buzz([60,40,60]); setTimeout(showStuck,450); } }
     else G.stuckT=0;
   }
@@ -966,7 +981,25 @@ function showHelp(){
     <div class="btns"><button id="oGo">Let's go!</button></div>`);
   $('oGo').onclick=()=>{ sfx.tap(); hideOverlay(); G.mode='play'; };
 }
-function showTitle(){ $('titleLvl').textContent='Level '+store.level; $('title').classList.remove('hidden'); if(G&&G.mode==='play') G.mode='paused'; }
+function showLevels(){
+  const best=store.best, cur=store.level, st=store.stars, last=Math.max(12, Math.ceil((best+3)/4)*4);
+  let tiles='';
+  for(let n=1;n<=last;n++){
+    if(n>best){ tiles+=`<button class="tile locked" disabled>🔒<span class="st"></span></button>`; continue; }
+    const k=st[n]||0; tiles+=`<button class="tile${n===cur?' now':''}" data-l="${n}">${n}<span class="st">${'★'.repeat(k)}<i>${'★'.repeat(n<best?3-k:0)}</i></span></button>`;
+  }
+  showOverlay(`<h2>Levels</h2><div class="levels">${tiles}</div><div class="btns"><button class="plain" id="oBack">Back</button></div>`);
+  const cur_el=document.querySelector('.levels .now'); if(cur_el) cur_el.scrollIntoView({block:'center'});
+  document.querySelectorAll('.levels .tile[data-l]').forEach(b=>b.onclick=()=>{ sfx.tap(); const n=+b.dataset.l; store.level=n; hideOverlay(); $('title').classList.add('hidden'); unlockAudio(); music.start(); music.unduck(); startLevel(n); });
+  $('oBack').onclick=()=>{ sfx.tap(); hideOverlay(); };
+}
+function confirmReset(){
+  showOverlay(`<div class="big">🚌</div><h2>Start over?</h2><p>Back to Level 1, and all your stars are cleared.</p>
+    <div class="btns"><button id="oYes">Yes, start over</button><button class="plain" id="oNo">Keep my progress</button></div>`);
+  $('oYes').onclick=()=>{ sfx.tap(); store.level=1; store.best=1; store.stars={}; hideOverlay(); startLevel(1); G.mode='paused'; showTitle(); toast('Back to Level 1'); };
+  $('oNo').onclick=()=>{ sfx.tap(); hideOverlay(); };
+}
+function showTitle(){ hideOverlay(); $('titleLvl').textContent='Level '+store.level; $('title').classList.remove('hidden'); if(G&&G.mode==='play') G.mode='paused'; }
 
 // ---------- input ----------
 cv.addEventListener('pointerdown', e=>{
@@ -983,6 +1016,8 @@ addEventListener('pointerup', ()=>{ G.hold=false; });
 addEventListener('pointercancel', ()=>{ G.hold=false; });
 $('btnRestart').onclick=()=>{ sfx.tap(); startLevel(G.L); };
 $('btnHome').onclick=()=>{ sfx.tap(); showTitle(); };
+$('btnLevels').onclick=()=>{ unlockAudio(); sfx.tap(); showLevels(); };
+$('btnReset').onclick=()=>{ unlockAudio(); sfx.tap(); confirmReset(); };
 $('btnSound').onclick=()=>{ store.sound=!store.sound; syncButtons(); sfx.tap(); toast(store.sound?'Sounds on':'Sounds off'); };
 $('btnMusic').onclick=()=>{ store.music=!store.music; syncButtons(); if(store.music){ unlockAudio(); music.start(); } else music.stop(); toast(store.music?'Music on':'Music off'); };
 $('btnCall').onclick=()=>{ audio(); if(G.mode==='play') callBuddies(); };
@@ -1001,7 +1036,7 @@ function frame(now){ const dt=Math.min(0.05,(now-last)/1000); last=now; update(d
 const qs=new URLSearchParams(location.search);
 (document.fonts ? Promise.race([document.fonts.load(`700 16px ${FONT}`), new Promise(r=>setTimeout(r,1500))]) : Promise.resolve()).then(()=>{
   const forced=parseInt(qs.get('level')||'',10);
-  if(forced) store.level=forced;
+  if(forced){ store.level=forced; store.best=Math.max(store.best,forced); }
   startLevel(store.level); G.mode='paused';
   if(qs.has('play')) $('btnPlay').onclick();
   requestAnimationFrame(frame);
