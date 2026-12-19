@@ -6,7 +6,7 @@ A cosy colour-matching bus puzzle. No ads, no tracking, no accounts: one HTML fi
 
 - **Tap a bus** in the car park to drive it out. It needs a clear road ahead (follow its arrow).
   It drives round to a free **bay**.
-- **Buddies** come out of a tunnel into two side queues, which top up the moving ring while it has room (the counter shows how full it is). The ring stays packed: when someone boards, everyone behind shuffles up, and newcomers join at the back, so each colour stays in one block. You only see who's in sight. They arrive in giant blocks of one colour, and when one passes a parked bus of their colour, they hop on (the fullest one first). Cars seat 20, vans 40 and long buses 60.
+- **Buddies** stand packed in a ring above the bays, three abreast, and the ring keeps turning. At the bottom is the way out: anyone whose bus is parked walks down to it (the fullest bus of their colour first). Two big queues come in from off the top of the screen and pour into the empty places as they pass, so you only see the front of what's coming. People arrive in giant blocks of one colour. Cars seat 20, vans 40 and long buses 60.
   A full bus toots and drives off. A bus parked for a colour that isn't coming yet just waits, so dig out the right buses in the right order.
 - On the title screen, **Levels** lets you replay any level you've reached (with the stars you earned), and **Start over** goes back to Level 1 after asking.
 - Don't fill every bay with buses nobody on the pavement can board: that's **gridlock**.
