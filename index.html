@@ -305,7 +305,7 @@ function levelParams(L0){
   const colorTable=[4,5,5,6,6,6,7,7,7,7,8];
   const shapes=['rect','rect','oval','rect','heart','octagon','rect','oval','heart','rect','octagon'];
   // size the car park to the number of vehicles, so it's always packed
-  const target=Math.min(40+Math.round(L*2), 76), shape=tier?'rect':shapes[(L0-1)%shapes.length];
+  const target=Math.min(44+Math.round(L*4), 100), shape=tier?'rect':shapes[(L0-1)%shapes.length];
   const per={rect:0.44, oval:0.34, octagon:0.36, heart:0.28}[shape], w=Math.max(6, Math.round(Math.sqrt(target/per/1.2)));
   return {
     cols: w, rows: Math.round(w*1.2), shape, target,
@@ -314,12 +314,15 @@ function levelParams(L0){
     sizes: [0.4,0.35,0.25],                      // car, van, long bus
     greed: Math.min(0.35+L*0.05, 0.85),          // how hard the car park is built to box vehicles in
     mystery: L<6 ? 0 : Math.min(0.06+(L-6)*0.01, 0.16),  // dark '?' buses: colour shown once they can drive out
-    run: Math.min(0.85+L*0.01, 0.94),            // chance a vehicle shares the colour of the one before it in the queue: giant blocks
+    run: Math.min(0.6+L*0.02, 0.8),              // chance a vehicle shares the colour of the one before it in the queue: giant blocks
     dig: Math.min(0.5+L*0.04, 0.9),                // how often the next busload belongs to a vehicle buried under others
     bays: 4, tier,
+    variants: 12,
+    release: [0.15, 0.5],                        // how soon a vehicle dug out of the way gets its passengers
+    hard: L<2 ? 0.35 : L<3 ? 0.6 : L<5 ? 0.8 : 1,  // share of games a careless player should lose,
   };
 }
-const SIZES=[{len:1.5,cap:12},{len:2,cap:20},{len:3,cap:30}];
+const SIZES=[{len:1.5,cap:16},{len:2,cap:24},{len:3,cap:32}];
 const HW=0.5;                                    // half a vehicle's footprint width, in lot units (it's drawn a bit narrower)
 function hl(len){ return len/2; }
 // a vehicle's footprint as a box: centre, unit axis along it, half length, half width; ext stretches it forward
@@ -342,6 +345,38 @@ function inShape(shape,x,y,W,H){
   if(shape==='octagon') return Math.abs(nx)+Math.abs(ny)<=1.45;
   if(shape==='heart'){ const X=nx*1.25, Y=-(ny*1.3-0.25); const q=X*X+Y*Y-1; return q*q*q-X*X*Y*Y*Y<=0; }
   return true;
+}
+// a quick stand-in player used while building levels: whenever nobody can board, it sends out whichever free vehicle
+// matches the most people in the ring. Returns how often it ends up gridlocked.
+function greedyFails(seq, placed, under, over, bays, K, r, runs){
+  let fails=0;
+  for(let t=0;t<runs;t++){
+    const q=[]; for(const b of seq){ const L=q[q.length-1]; if(L&&L[0]===b.color) L[1]+=b.cap; else q.push([b.color,b.cap]); }
+    const cnt=under.map(u=>u.length), lot=placed.map(()=>true), bay=[];
+    let stuck=false, guard=0;
+    while(q.length){
+      if(++guard>4000){ stuck=true; break; }
+      for(let moved=true; moved;){ moved=false;
+        bay.sort((a,b)=>a.need-b.need);
+        for(const bb of bay){ let seen=0;
+          for(let k=0;k<q.length&&seen<K&&bb.need>0;k++){ const run=q[k], avail=Math.min(run[1],K-seen);
+            if(run[0]===bb.c){ const x=Math.min(avail,bb.need); if(x>0){ run[1]-=x; bb.need-=x; moved=true; }
+              if(!run[1]){ q.splice(k,1); k--; continue; } }
+            seen+=run[1]; } }
+        for(let j=bay.length-1;j>=0;j--) if(bay[j].need<=0) bay.splice(j,1);
+      }
+      if(!q.length) break;
+      if(bay.length>=bays){ stuck=true; break; }
+      const wc={}; let seen=0; for(const [c,n] of q){ if(seen>=K) break; wc[c]=(wc[c]||0)+Math.min(n,K-seen); seen+=n; }
+      const ib={}; for(const bb of bay) ib[bb.c]=(ib[bb.c]||0)+bb.need;
+      let best=-1, bs=-1e9;
+      for(let i=0;i<placed.length;i++){ if(!lot[i]||cnt[i]) continue; const c=placed[i].color, sc=(wc[c]||0)-(ib[c]||0)+r()*0.5; if(sc>bs){ bs=sc; best=i; } }
+      if(best<0){ stuck=true; break; }
+      lot[best]=false; for(const k of over[best]) cnt[k]--; bay.push({c:placed[best].color, need:placed[best].cap});
+    }
+    if(stuck) fails++;
+  }
+  return fails/runs;
 }
 function genLevel(L){
   const P=levelParams(L); let bestLv=null;
@@ -388,8 +423,7 @@ function genLevel(L){
     W--; H=Math.round(W*P.rows/P.cols); }
     // fewer vehicles on easier levels: take some away at random
     while(placed.length>P.target) placed.splice(Math.floor(r()*placed.length),1);
-    if(window.__dbg) window.__dbg.push(placed.length);
-    // 2. make sure it can be cleared: drive out whatever can go, and turn round (or tow away) anything left boxed in
+        // 2. make sure it can be cleared: drive out whatever can go, and turn round (or tow away) anything left boxed in
     let order=null;
     for(let it=0; it<400; it++){
       const rem=placed.slice(), seq=[];
@@ -406,23 +440,32 @@ function genLevel(L){
     }
     if(!order) continue;
     if(placed.length < Math.min(P.target, 8)) continue;
+    // which vehicles stand in each one's way (fixed once the car park is laid out)
+    placed.forEach((v,i)=>v.i=i);
+    const under=placed.map(v=>placed.filter(o=>o!==v&&overlap(v.sweep,o.box)).map(o=>o.i));
+    const over=placed.map(()=>[]); under.forEach((bl,i)=>bl.forEach(j=>over[j].push(i)));
+    // try several queues for this car park and keep the one whose difficulty is closest to the level's:
+    // how often a player who only sends whatever matches the crowd in view gets gridlocked
+    for(let variant=0; variant<P.variants; variant++){
     // plan the order busloads arrive in by playing it out: often the next one is for a vehicle buried under others,
     // so you must dig it out, parking the ones in its way in bays where they wait for their own colour.
-    // It never needs more bays than there are (keeping one spare), so a level can always be finished.
-    const rem=placed.slice(), held=[], seq=[], room=P.bays-1, plan=[]; let boarded=0;
-    const blockers=v=>rem.filter(o=>o!==v&&overlap(v.sweep,o.box));
-    const take=v=>rem.splice(rem.indexOf(v),1);
-    while(rem.length||held.length){
+    // It never needs more bays than there are, so a level can always be finished.
+    const lot=placed.map(()=>true), cnt=under.map(u=>u.length), held=[], seq=[], room=P.bays-1, plan=[]; let boarded=0;
+    const release=P.release[0]+r()*(P.release[1]-P.release[0]);
+    const take=v=>{ lot[v.i]=false; for(const k of over[v.i]) cnt[k]--; };
+    let left=placed.length;
+    while(left||held.length){
       const free=room-held.length, digs=[], outs=[];
-      for(const v of rem){ const bl=blockers(v); if(!bl.length) outs.push(v); else if(bl.length+1<=free && bl.every(o=>!blockers(o).length)) digs.push([v,bl]); }
-      if(digs.length && r()<P.dig){ const [v,bl]=digs[Math.floor(r()*digs.length)]; for(const o of bl){ take(o); held.push(o); o.park=seq.length; plan.push([placed.indexOf(o),'dig',boarded]); } take(v); v.park=seq.length; seq.push(v); plan.push([placed.indexOf(v),'dig',boarded]); boarded+=v.cap; continue; }
-      if(held.length && (free<1 || r()<0.5 || !outs.length)){ const h=held.splice(Math.floor(r()*held.length),1)[0]; seq.push(h); boarded+=h.cap; continue; }
-      const v=outs[Math.floor(r()*outs.length)]; take(v); v.park=seq.length; seq.push(v); plan.push([placed.indexOf(v),'out',boarded]); boarded+=v.cap;
+      for(const v of placed){ if(!lot[v.i]) continue; if(!cnt[v.i]) outs.push(v);
+        else if(cnt[v.i]+1<=free){ const bl=under[v.i].filter(j=>lot[j]).map(j=>placed[j]); if(bl.every(o=>!cnt[o.i])) digs.push([v,bl]); } }
+      if(digs.length && r()<P.dig){ const [v,bl]=digs[Math.floor(r()*digs.length)]; for(const o of bl){ take(o); left--; held.push(o); o.park=seq.length; plan.push([o.i,'dig',boarded]); } take(v); left--; v.park=seq.length; seq.push(v); plan.push([v.i,'dig',boarded]); boarded+=v.cap; continue; }
+      if(held.length && (free<1 || r()<release || !outs.length)){ const h=held.splice(Math.floor(r()*held.length),1)[0]; seq.push(h); boarded+=h.cap; continue; }
+      const v=outs[Math.floor(r()*outs.length)]; take(v); left--; v.park=seq.length; seq.push(v); plan.push([v.i,'out',boarded]); boarded+=v.cap;
     }
-    // colours run along that order, so the crowd arrives in giant blocks of one colour
+    // colours run along that order, so the crowd arrives in blocks of one colour
     const nC=Math.min(P.nColors, seq.length), off=Math.floor(r()*COLORS.length);
     // two vehicles in bays at the same time share a colour only if they are the same size (either can take the other's passengers)
-    seq.forEach((b,i)=>b.serve=i);
+    seq.forEach((b,i)=>{ b.serve=i; b.c=undefined; });
     let prev=-1;
     seq.forEach((b,i)=>{
       const taken=new Set(seq.slice(0,i).filter(o=>o.serve>=b.park&&o.cap!==b.cap).map(o=>o.c));
@@ -430,12 +473,15 @@ function genLevel(L){
       const ok=[...Array(nC).keys()].filter(c=>!taken.has(c));
       let c; if(i>0&&r()<P.run&&ok.includes(prev)) c=prev; else { const pool=ok.filter(x=>x!==prev); c=(pool.length?pool:ok.length?ok:[Math.floor(r()*nC)])[Math.floor(r()*(pool.length||ok.length||1))]; }
       b.c=c; prev=c; b.color=(c+off)%COLORS.length; b.mystery=r()<P.mystery; });
-    // two side queues top up the ring together: each busload is split between them, so they bring the same colour at once
+    const fail=greedyFails(seq, placed, under, over, P.bays, 110, r, 6);
+    const score=Math.abs(fail-P.hard);
     // each block of one colour comes down one of the two big queues, taking turns; ords keep the planned order between them
     const lanes=[[],[]], ords=[[],[]]; let li=1, prevC=-1, gi=0;
     seq.forEach(b=>{ if(b.color!==prevC){ li=1-li; prevC=b.color; } for(let k=0;k<b.cap;k++){ lanes[li].push(b.color); ords[li].push(gi++); } });
-    const buses=placed.map(({box,sweep,R,park,serve,c,...b})=>b);
-    if(!bestLv||buses.length>bestLv.buses.length) bestLv={plan, cols:W, rows:H, shape:P.shape, buses, lanes, ords, bays:P.bays};
+    const buses=placed.map(({box,sweep,R,park,serve,c,i,...b})=>b);
+    if(!bestLv||score<bestLv.score-1e-9||(Math.abs(score-bestLv.score)<1e-9&&buses.length>bestLv.buses.length))
+      bestLv={plan, cols:W, rows:H, shape:P.shape, buses, lanes, ords, bays:P.bays, score, fail};
+    }
     if(attempt>=7) break;
   }
   if(bestLv) return bestLv;
