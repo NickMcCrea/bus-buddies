@@ -629,7 +629,7 @@ function seatDot(g,d){ const col=Math.floor(d/g.rows), row=d%g.rows; return {lx:
 function seatLocal(b,k){ const g=seatGrid(b); return seatDot(g, Math.min(g.total-1, Math.floor(k*g.total/b.cap))); }
 function seatPos(b,k){
   const {lx,ly}=seatLocal(b,k), s=b.scale, c=Math.cos(b.ang), sn=Math.sin(b.ang);
-  return {x:b.x+(lx*c-ly*sn)*s, y:b.y+(lx*sn+ly*c)*s-busHeight()*s};
+  return {x:b.x+(lx*c-ly*sn)*s, y:b.y+(lx*sn+ly*c)*s-vehH(b)*s};
 }
 function onLoop(){ let n=0; for(const c of G.slots) if(c>=0) n++; return n; }
 function stepLoop(dt){
@@ -841,68 +841,94 @@ function drawBuddy(c,x,y,r,ci,o={}){
 // a chunky toy bus with real height: stacked slices for its sides (a band of windows all round), then the roof
 const MID = COLORS.map(c=>shade(c,-0.16)); MID.push(shade('#3b3550',-0.16));
 function busHeight(){ return LY.cs*0.74*0.6; }
+function vehKind(b){ return b.len<1.8?'car':b.len<2.5?'van':'bus'; }
+function vehH(b){ return busHeight()*{car:0.72,van:0.95,bus:1.12}[vehKind(b)]; }
 function drawBus(b){
-  const cs=LY.cs, Lp=b.len*cs-cs*0.13, Wp=cs*0.8, ci=b.hidden&&b.state==='lot'?MYS:b.color;
+  const cs=LY.cs, kind=vehKind(b), Lp=b.len*cs-cs*0.13, Wp=cs*(kind==='car'?0.74:0.8), ci=b.hidden&&b.state==='lot'?MYS:b.color;
   let x=b.x, y=b.y;
   if(b.shake>0){ x+=Math.sin(b.shake*60)*cs*0.06*(b.shake/0.35); }
   if(b.bump){ const k=Math.sin(Math.PI*b.bump.t/b.bump.dur)*b.bump.dist; x+=Math.cos(b.ua)*k; y+=Math.sin(b.ua)*k; }
   const pulse=Math.sin(b.pulse*Math.PI);
   let s=b.scale*(1+0.05*pulse), drop=0;
   if(b.state==='lot' && b.intro<1){ if(b.intro<0) return; s*=easeOutBack(b.intro); drop=(1-clamp(b.intro*1.6,0,1))*cs*0.8; }
-  const moving=b.state==='driving'||b.state==='leaving';
-  const H=busHeight()*s*(1+0.12*pulse), base=y-drop;
-  const slab=(yo,fill,inset=0)=>{ ctx.save(); ctx.translate(x,base-yo); ctx.rotate(b.ang); ctx.scale(s,s); ctx.fillStyle=fill;
-    rr(ctx,-Lp/2+inset,-Wp/2+inset,Lp-2*inset,Wp-2*inset,Wp*0.3-inset); ctx.fill(); ctx.restore(); };
+  const moving=b.state==='driving'||b.state==='leaving', inLot=b.state==='lot';
+  const H=vehH(b)*s*(1+0.12*pulse), base=y-drop, rad=Wp*(kind==='car'?0.42:kind==='van'?0.24:0.3);
+  // a horizontal slice of the body at height yo, from x0 to x1 along the vehicle
+  const slab=(yo,fill,x0=-Lp/2,x1=Lp/2,inset=0,r=rad)=>{ ctx.save(); ctx.translate(x,base-yo); ctx.rotate(b.ang); ctx.scale(s,s); ctx.fillStyle=fill;
+    rr(ctx,x0+inset,-Wp/2+inset,x1-x0-2*inset,Wp-2*inset,Math.max(1,r-inset)); ctx.fill(); ctx.restore(); };
   // shadow on the ground
   ctx.save(); ctx.translate(x+H*0.35+(moving?2:0), base+3+drop*0.6); ctx.rotate(b.ang); ctx.scale(s,s);
-  ctx.fillStyle='rgba(25,20,45,.26)'; rr(ctx,-Lp/2-2,-Wp/2-1,Lp+4,Wp+3,Wp*0.34); ctx.fill(); ctx.restore();
+  ctx.fillStyle='rgba(25,20,45,.26)'; rr(ctx,-Lp/2-2,-Wp/2-1,Lp+4,Wp+3,rad*1.1); ctx.fill(); ctx.restore();
   // wheels
   ctx.save(); ctx.translate(x,base-H*0.05); ctx.rotate(b.ang); ctx.scale(s,s); ctx.fillStyle='#231d35';
   for(const wx of [-Lp/2+Wp*0.42, Lp/2-Wp*0.5]) for(const sy of [-1,1]){ rr(ctx,wx-Wp*0.19, sy*Wp*0.5-Wp*0.1, Wp*0.38, Wp*0.2, Wp*0.08); ctx.fill(); }
   ctx.restore();
-  // sides: dark skirt, body, a band of windows, body again
   const N=Math.max(5,Math.ceil(H/1.2));
-  for(let i=0;i<N;i++){ const z=i/N;
-    slab(z*H, z<0.14?DEEP[ci] : z<0.36?DARK[ci] : z<0.4?'#fff4d6' : z<0.8?'#2e3858' : MID[ci]); }
-  // window glints on the band
-  ctx.save(); ctx.translate(x,base-H*0.62); ctx.rotate(b.ang); ctx.scale(s,s);
-  ctx.strokeStyle='rgba(170,225,255,.35)'; ctx.lineWidth=Wp*0.05;
-  for(let k=0;k<b.len*3;k++){ const gx=-Lp/2+Wp*0.35+k*(Lp-Wp*0.7)/(b.len*3-1); ctx.beginPath(); ctx.moveTo(gx,-Wp*0.52); ctx.lineTo(gx,Wp*0.52); ctx.stroke(); }
-  ctx.restore();
-  // the roof
+  // a car's glass cabin sits back from its bonnet
+  const cab0=-Lp/2+Lp*0.13, cab1=Lp/2-Lp*0.27;
+  if(kind==='car'&&inLot){
+    for(let i=0;i<N;i++){ const z=i/N; if(z<0.58) slab(z*H, z<0.18?DEEP[ci]:z<0.5?DARK[ci]:MID[ci]); else slab(z*H, '#3d5f8a', cab0, cab1, Wp*0.06, rad*0.7); }
+    // bonnet and boot: the top of the body, below the cabin
+    ctx.save(); ctx.translate(x,base-H*0.58); ctx.rotate(b.ang); ctx.scale(s,s);
+    { const g=ctx.createLinearGradient(0,-Wp/2,0,Wp/2); g.addColorStop(0,LIGHT[ci]); g.addColorStop(0.4,ci===MYS?'#3b3550':COLORS[ci]); g.addColorStop(1,MID[ci]); ctx.fillStyle=g; }
+    rr(ctx,-Lp/2,-Wp/2,Lp,Wp,rad); ctx.fill(); ctx.strokeStyle=DEEP[ci]; ctx.lineWidth=1.2/s; ctx.stroke();
+    ctx.fillStyle='#fff3a6'; ctx.beginPath(); ctx.arc(Lp/2-Wp*0.1,-Wp*0.3,Wp*0.08,0,Math.PI*2); ctx.arc(Lp/2-Wp*0.1,Wp*0.3,Wp*0.08,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.35)'; rr(ctx,cab1+Wp*0.1,-Wp*0.05,Math.max(2,Lp/2-cab1-Wp*0.32),Wp*0.1,Wp*0.05); ctx.fill();
+    ctx.restore();
+  } else {
+    for(let i=0;i<N;i++){ const z=i/N;
+      slab(z*H, z<0.14?DEEP[ci] : z<0.36?DARK[ci] : z<0.4?'#fff4d6' : z<0.8?'#2e3858' : MID[ci]); }
+    ctx.save(); ctx.translate(x,base-H*0.62); ctx.rotate(b.ang); ctx.scale(s,s);
+    ctx.strokeStyle='rgba(170,225,255,.35)'; ctx.lineWidth=Wp*0.05; const nw=Math.round(b.len*(kind==='bus'?3:2));
+    for(let k=0;k<nw;k++){ const gx=-Lp/2+Wp*0.35+k*(Lp-Wp*0.7)/(nw-1); ctx.beginPath(); ctx.moveTo(gx,-Wp*0.52); ctx.lineTo(gx,Wp*0.52); ctx.stroke(); }
+    ctx.restore();
+  }
+  // the top
   ctx.save(); ctx.translate(x,base-H); ctx.rotate(b.ang); ctx.scale(s,s);
-  const g=ctx.createLinearGradient(0,-Wp/2,0,Wp/2); g.addColorStop(0,LIGHT[ci]); g.addColorStop(0.4,ci===MYS?'#3b3550':COLORS[ci]); g.addColorStop(1,MID[ci]);
-  ctx.fillStyle=g; rr(ctx,-Lp/2,-Wp/2,Lp,Wp,Wp*0.3); ctx.fill();
-  ctx.strokeStyle=DEEP[ci]; ctx.lineWidth=1.2/s; ctx.stroke();
-  // windscreen at the front and lights
-  const wg=ctx.createLinearGradient(Lp/2-Wp*0.4,0,Lp/2-Wp*0.05,0); wg.addColorStop(0,'#7fd0ff'); wg.addColorStop(1,'#e0f6ff');
-  ctx.fillStyle=wg; rr(ctx,Lp/2-Wp*0.36,-Wp*0.36,Wp*0.27,Wp*0.72,Wp*0.12); ctx.fill();
-  ctx.fillStyle='#fff3a6'; ctx.beginPath(); ctx.arc(Lp/2-Wp*0.03,-Wp*0.36,Wp*0.07,0,Math.PI*2); ctx.arc(Lp/2-Wp*0.03,Wp*0.36,Wp*0.07,0,Math.PI*2); ctx.fill();
-  // an open top full of seats: buddies sit in them as they board
-  ctx.fillStyle=MID[ci]; rr(ctx,-Lp/2+Wp*0.12,-Wp*0.36,Lp-Wp*0.56,Wp*0.72,Wp*0.18); ctx.fill();
-  ctx.fillStyle='rgba(255,255,255,.4)'; rr(ctx,-Lp/2+Wp*0.2,-Wp*0.45,Lp-Wp*0.75,Wp*0.06,Wp*0.03); ctx.fill();
-  if(b.state!=='lot'){ const g=seatGrid(b), shown=Math.round(b.filled/b.cap*g.total);
-    ctx.fillStyle=DEEP[ci]; ctx.globalAlpha=0.3; ctx.beginPath();
-    for(let d=shown;d<g.total;d++){ const {lx,ly}=seatDot(g,d); ctx.moveTo(lx+g.r*0.8,ly); ctx.arc(lx,ly,g.r*0.8,0,Math.PI*2); }
-    ctx.fill(); ctx.globalAlpha=1;
-    for(let d=0;d<shown;d++){ const {lx,ly}=seatDot(g,d); ctx.save(); ctx.translate(lx,ly); ctx.rotate(-b.ang); drawBuddy(ctx,0,0,g.r*1.25,ci,{noShadow:true,seed:b.id*7+d,tiny:true}); ctx.restore(); } }
-  else { ctx.fillStyle=DEEP[ci]; ctx.globalAlpha=0.18; for(let k=1;k<Math.round(b.len*2);k++){ const gx=-Lp/2+Wp*0.12+k*(Lp-Wp*0.56)/Math.round(b.len*2); ctx.fillRect(gx-0.6,-Wp*0.3,1.2,Wp*0.6); } ctx.globalAlpha=1; }
-  if(b.state==='lot'&&b.hidden){ ctx.rotate(-b.ang); ctx.fillStyle='#fff'; ctx.font=`700 ${Math.round(Wp*0.62)}px ${FONT}`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('?',0,Wp*0.04); }
-  else if(b.state==='lot'){ // which way it'll go
+  const body=ci===MYS?'#3b3550':COLORS[ci];
+  const grad=(a,c)=>{ const g=ctx.createLinearGradient(0,-Wp/2,0,Wp/2); g.addColorStop(0,a); g.addColorStop(0.4,c); g.addColorStop(1,MID[ci]); return g; };
+  if(inLot&&kind==='car'){
+    // the cabin: windscreen in front, rear window behind, the roof between
+    const wg=ctx.createLinearGradient(cab0,0,cab1,0); wg.addColorStop(0,'#7cc4ee'); wg.addColorStop(1,'#c9f0ff');
+    ctx.fillStyle=wg; rr(ctx,cab0+Wp*0.06,-Wp*0.44,cab1-cab0-Wp*0.12,Wp*0.88,rad*0.7); ctx.fill();
+    ctx.fillStyle=grad(LIGHT[ci],body); rr(ctx,cab0+(cab1-cab0)*0.2,-Wp*0.42,(cab1-cab0)*0.56,Wp*0.84,rad*0.55); ctx.fill();
+    ctx.strokeStyle=DEEP[ci]; ctx.lineWidth=1/s; ctx.stroke();
+  } else {
+    ctx.fillStyle=grad(LIGHT[ci],body); rr(ctx,-Lp/2,-Wp/2,Lp,Wp,rad); ctx.fill();
+    ctx.strokeStyle=DEEP[ci]; ctx.lineWidth=1.2/s; ctx.stroke();
+    // windscreen at the front and lights
+    const wg=ctx.createLinearGradient(Lp/2-Wp*0.4,0,Lp/2-Wp*0.05,0); wg.addColorStop(0,'#7fd0ff'); wg.addColorStop(1,'#e0f6ff');
+    ctx.fillStyle=wg; rr(ctx,Lp/2-Wp*0.36,-Wp*0.36,Wp*0.27,Wp*0.72,Wp*0.12); ctx.fill();
+    ctx.fillStyle='#fff3a6'; ctx.beginPath(); ctx.arc(Lp/2-Wp*0.03,-Wp*0.36,Wp*0.07,0,Math.PI*2); ctx.arc(Lp/2-Wp*0.03,Wp*0.36,Wp*0.07,0,Math.PI*2); ctx.fill();
+    if(inLot){
+      if(kind==='bus'){ // a roof unit and a row of vents
+        ctx.fillStyle=MID[ci]; rr(ctx,-Lp*0.18,-Wp*0.26,Lp*0.26,Wp*0.52,Wp*0.1); ctx.fill();
+        ctx.fillStyle='rgba(255,255,255,.35)'; rr(ctx,-Lp*0.16,-Wp*0.2,Lp*0.22,Wp*0.1,Wp*0.05); ctx.fill();
+        ctx.fillStyle=DEEP[ci]; ctx.globalAlpha=0.25; for(const vx of [-Lp*0.38,-Lp*0.3,Lp*0.18,Lp*0.26]) { rr(ctx,vx,-Wp*0.14,Lp*0.05,Wp*0.28,Wp*0.04); ctx.fill(); } ctx.globalAlpha=1;
+      } else { // a van: roof ribs and a back door line
+        ctx.strokeStyle=DEEP[ci]; ctx.globalAlpha=0.22; ctx.lineWidth=Wp*0.05;
+        for(let k=1;k<=3;k++){ const gx=-Lp/2+Wp*0.15+k*(Lp-Wp*0.75)/4; ctx.beginPath(); ctx.moveTo(gx,-Wp*0.36); ctx.lineTo(gx,Wp*0.36); ctx.stroke(); }
+        ctx.beginPath(); ctx.moveTo(-Lp/2+Wp*0.08,0); ctx.lineTo(-Lp/2+Wp*0.2,0); ctx.stroke(); ctx.globalAlpha=1;
+        ctx.fillStyle='rgba(255,255,255,.4)'; rr(ctx,-Lp/2+Wp*0.2,-Wp*0.45,Lp-Wp*0.75,Wp*0.06,Wp*0.03); ctx.fill(); }
+    } else {
+      // an open top full of seats: buddies sit in them as they board
+      ctx.fillStyle=MID[ci]; rr(ctx,-Lp/2+Wp*0.12,-Wp*0.36,Lp-Wp*0.56,Wp*0.72,Wp*0.18); ctx.fill();
+      ctx.fillStyle='rgba(255,255,255,.4)'; rr(ctx,-Lp/2+Wp*0.2,-Wp*0.45,Lp-Wp*0.75,Wp*0.06,Wp*0.03); ctx.fill();
+      const g=seatGrid(b), shown=Math.round(b.filled/b.cap*g.total);
+      ctx.fillStyle=DEEP[ci]; ctx.globalAlpha=0.3; ctx.beginPath();
+      for(let d=shown;d<g.total;d++){ const {lx,ly}=seatDot(g,d); ctx.moveTo(lx+g.r*0.8,ly); ctx.arc(lx,ly,g.r*0.8,0,Math.PI*2); }
+      ctx.fill(); ctx.globalAlpha=1;
+      for(let d=0;d<shown;d++){ const {lx,ly}=seatDot(g,d); ctx.save(); ctx.translate(lx,ly); ctx.rotate(-b.ang); drawBuddy(ctx,0,0,g.r*1.25,ci,{noShadow:true,seed:b.id*7+d,tiny:true}); ctx.restore(); }
+    }
+  }
+  if(inLot&&b.hidden){ ctx.rotate(-b.ang); ctx.fillStyle='#fff'; ctx.font=`700 ${Math.round(Wp*0.62)}px ${FONT}`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('?',0,Wp*0.04); }
+  else if(inLot){ // which way it'll go, on the roof
+    const ax=kind==='car'?cab0+(cab1-cab0)*0.48+Wp*0.08:kind==='van'?0:Lp*0.32, h=Wp*(kind==='car'?0.17:0.2);
     ctx.fillStyle='rgba(255,255,255,.97)'; ctx.strokeStyle=DEEP[ci]; ctx.lineWidth=1.2/s;
-    const ax=Lp/2-Wp*0.62, h=Wp*0.2;
     ctx.beginPath(); ctx.moveTo(ax+h*1.1,0); ctx.lineTo(ax-h*0.4,-h*1.15); ctx.lineTo(ax-h*0.4,-h*0.45); ctx.lineTo(ax-h*1.5,-h*0.45); ctx.lineTo(ax-h*1.5,h*0.45); ctx.lineTo(ax-h*0.4,h*0.45); ctx.lineTo(ax-h*0.4,h*1.15); ctx.closePath(); ctx.fill(); ctx.stroke();
   }
-  if(b.flash>0){ ctx.fillStyle=`rgba(255,80,80,${b.flash*0.7})`; rr(ctx,-Lp/2,-Wp/2,Lp,Wp,Wp*0.3); ctx.fill(); }
+  if(b.flash>0){ ctx.fillStyle=`rgba(255,80,80,${b.flash*0.7})`; rr(ctx,-Lp/2,-Wp/2,Lp,Wp,rad); ctx.fill(); }
   ctx.restore();
-  // counter: seats still to fill
-  if(b.state==='lot'&&!b.hidden){
-    const left=b.cap-b.filled, fs=Math.round(cs*0.3*s*(1+0.25*pulse)), off=b.state==='lot'?Lp/2-Wp*0.5:Lp*0.08, cx=x-Math.cos(b.ang)*off*s, cy=base-H-Math.sin(b.ang)*off*s;
-    ctx.font=`700 ${fs}px ${FONT}`; ctx.textAlign='center'; ctx.textBaseline='middle';
-    const w=Math.max(fs*1.2, ctx.measureText(String(left)).width+fs*0.6);
-    ctx.fillStyle='rgba(255,255,255,.95)'; rr(ctx,cx-w/2,cy-fs*0.62,w,fs*1.24,fs*0.62); ctx.fill();
-    ctx.fillStyle=DEEP[ci]; ctx.fillText(String(left),cx,cy+fs*0.05);
-  }
 }
 
 // ---------- the still parts of the scene, drawn once per layout ----------
