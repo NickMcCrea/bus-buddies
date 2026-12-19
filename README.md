@@ -6,8 +6,11 @@ A cosy colour-matching bus puzzle. No ads, no tracking, no accounts: one HTML fi
 
 - **Tap a bus** in the car park to drive it out. It needs a clear road ahead (follow its arrow).
   It drives round to a free **bay**.
-- **Buddies** stand packed in a ring above the bays (an oval, a heart or a square, changing from level to level), three abreast, and the ring keeps turning. At the bottom is the way out: anyone whose bus is parked walks down to it (the fullest bus of their colour first). Two big queues come in from off the top of the screen and pour into the empty places as they pass, so you only see the front of what's coming. People arrive in blocks of one colour, about one vehicle's worth each, with only a few colours in play at a time. Cars seat 16, vans 24 and long buses 32: in the car park you judge a vehicle's size by its look (no numbers), and a chip under each one in a bay counts the seats still to fill.
+- **Buddies** stand packed in a ring above the bays (an oval, a heart or a square, changing from level to level), three abreast, and the ring keeps turning. At the bottom is the way out: anyone whose bus is parked walks down to it (the fullest bus of their colour first). Two big queues come in from off the top of the screen and pour into the empty places as they pass, so you only see the front of what's coming. People arrive in blocks of one colour, about one vehicle's worth each, so the ring shows lots of colours at once (up to ten in a level). Cars seat 16, vans 24 and long buses 40: in the car park you judge a vehicle's size by its look (no numbers), and a chip under each one in a bay counts the seats still to fill.
   A full bus toots and drives off. A bus parked for a colour that isn't coming yet just waits, so dig out the right buses in the right order.
+- The car park is open paving: the vehicles themselves make its shape, parked in tidy rows.
+- **Dark '?' vehicles** come in clusters from level 4: you only see their colour once their road is clear.
+- **Garages** (blue huts with an orange count) from level 3: when the vehicle in the doorway leaves, the next one rolls out. You can't see what's inside, only how many are left.
 - On the title screen, **Levels** lets you replay any level you've reached (with the stars you earned), and **Start over** goes back to Level 1 after asking.
 - Don't fill every bay with buses nobody on the pavement can board: that's **gridlock**.
 - **Hold the ring** to hurry everyone along.

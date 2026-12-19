@@ -135,7 +135,7 @@ const $ = id => document.getElementById(id);
 const FONT = '"Fredoka","Trebuchet MS",sans-serif';
 const DIRS = [[0,-1],[1,0],[0,1],[-1,0]];           // up, right, down, left
 const DIR_ANG = [-Math.PI/2, 0, Math.PI/2, Math.PI];
-const COLORS = ['#f2453d','#3fa7ff','#3ccf7a','#ffc93c','#a46bff','#ff8c42','#ff7ad9','#a0704f'];
+const COLORS = ['#f2453d','#3fa7ff','#3ccf7a','#ffc93c','#a46bff','#ff8c42','#ff7ad9','#a0704f','#2ed8d0','#f1ede4'];
 const MAX_BAYS = 7;
 const VIP = MAX_BAYS;                                 // the VIP bay, left of the others: any bus can be flown there
 const ABREAST = 3;                                   // buddies side by side in the ring and the queues
@@ -302,28 +302,29 @@ function buzz(ms){ if(navigator.vibrate) try{ navigator.vibrate(ms); }catch(e){}
 function levelTier(L){ return L>=10&&L%10===0 ? 2 : L>=5&&L%5===0 ? 1 : 0; }
 function levelParams(L0){
   const tier=levelTier(L0), L=L0+[0,5,10][tier];
-  const colorTable=[4,5,5,6,6,6,7,7,7,7,8];
+  const colorTable=[5,5,6,6,7,7,8,8,9,9,10];
   const shapes=['rect','rect','oval','rect','heart','octagon','rect','oval','heart','rect','octagon'];
   // size the car park to the number of vehicles, so it's always packed
   const target=Math.min(44+Math.round(L*4), 100), shape=tier?'rect':shapes[(L0-1)%shapes.length];
   const per={rect:0.44, oval:0.34, octagon:0.36, heart:0.28}[shape], w=Math.max(6, Math.round(Math.sqrt(target/per/1.2)));
   return {
     cols: w, rows: Math.round(w*1.2), shape, target,
-    nColors: L<=colorTable.length ? colorTable[L-1] : 8,
-    diag: L<3 ? 0 : Math.min(0.06+L*0.015, 0.3),  // share parked at a slant
+    nColors: L<=colorTable.length ? colorTable[L-1] : 10,
+    diag: L<3 ? 0 : Math.min(0.03+L*0.01, 0.12),  // share parked at a slant
     sizes: [0.4,0.35,0.25],                      // car, van, long bus
     greed: Math.min(0.35+L*0.05, 0.85),          // how hard the car park is built to box vehicles in
-    mystery: L<6 ? 0 : Math.min(0.06+(L-6)*0.01, 0.16),  // dark '?' buses: colour shown once they can drive out
-    run: Math.min(0.1+L*0.01, 0.2),              // chance a vehicle shares the colour of the one before it in the queue: giant blocks
+    mystery: L<4 ? 0 : Math.min(0.12+(L-4)*0.02, 0.35),  // dark '?' buses, in clusters: colour shown once they can drive out
+    garages: L<3 ? 0 : Math.min(1+Math.floor((L-3)/4), 4),  // garages at the edge that let out more vehicles, one at a time
+    run: 0.15,                                   // chance a vehicle shares the colour of the one before it in the queue: giant blocks
     dig: 0.9,                                       // how often the next busload belongs to a vehicle buried under others
     bays: 4, tier,
     variants: 20,
-    active: 2, drift: 0.25,                      // colours in play at once, and how quickly the set changes
+    active: 99, drift: 0,                        // colours in play at once (all of them, as in the real game), and how quickly the set changes
     release: [0.08, 0.4],                         // how soon a vehicle dug out of the way gets its passengers
     hard: L<2 ? 0.6 : 1,                          // share of games a careless player should lose,
   };
 }
-const SIZES=[{len:1.5,cap:16},{len:2,cap:24},{len:3,cap:32}];
+const SIZES=[{len:1.5,cap:16},{len:2,cap:24},{len:3,cap:40}];
 const HW=0.5;                                    // half a vehicle's footprint width, in lot units (it's drawn a bit narrower)
 function hl(len){ return len/2; }
 // a vehicle's footprint as a box: centre, unit axis along it, half length, half width; ext stretches it forward
@@ -403,8 +404,8 @@ function genLevel(L){
         while(true){ const opts=[0,1,2].filter(z=>SIZES[z].len<=span-t+1e-9); if(!opts.length) break;
           let z=pickLen(); if(!opts.includes(z)) z=opts[Math.floor(r()*opts.length)];
           lanes.push([t,z]); t+=SIZES[z].len; }
-        const slack=(span-t)*r();
-        for(const [t0,z] of lanes){ const len=SIZES[z].len, along=slack+t0+len/2, a=(horiz?0:Math.PI/2)+(r()<0.5?Math.PI:0);
+        const slack=(span-t)*r(), flip=r()<0.5?Math.PI:0;
+        for(const [t0,z] of lanes){ const len=SIZES[z].len, along=slack+t0+len/2, a=(horiz?0:Math.PI/2)+(r()<0.8?flip:Math.PI-flip);
           const x=horiz?x0+along:x0+k+0.5, y=horiz?y0+k+0.5:y0+along, f=fits(x,y,a,len);
           if(f) placed.push(make(x,y,a,len,z,f)); }
       }
@@ -441,9 +442,25 @@ function genLevel(L){
     }
     if(!order) continue;
     if(placed.length < Math.min(P.target, 8)) continue;
+    // garages: a hut behind a vehicle facing into the car park; when that vehicle leaves, the next one rolls out of the hut
+    // into its spot. What's inside can't be seen, only how many are left.
+    const garages=[];
+    { const cand=placed.slice(); for(let k=cand.length-1;k>0;k--){ const j=Math.floor(r()*(k+1)); [cand[k],cand[j]]=[cand[j],cand[k]]; }
+      for(const v of cand){ if(garages.length>=P.garages) break;
+        const c=Math.cos(v.ua), n=Math.sin(v.ua), d=hl(v.len)+0.5, hut=obb(v.ux-c*d, v.uy-n*d, v.ua, 0.9);
+        if(!corners(hut).every(([x,y])=>x>-0.3&&y>-0.3&&x<W+0.3&&y<H+0.3)) continue;
+        if(placed.some(o=>overlap(hut,o.box)||(o!==v&&overlap(hut,o.sweep)))) continue;
+        if(garages.some(g=>Math.hypot(g.x-hut.x,g.y-hut.y)<2.5)) continue;
+        garages.push({x:hut.x, y:hut.y, a:v.ua, host:v, n:2+Math.floor(r()*3)}); } }
+    const members=[];
+    garages.forEach((g,gi)=>{ g.host.garage=gi; g.host.gk=0; const grp=[g.host];
+      for(let k=1;k<=g.n;k++){ const o={...g.host, garage:gi, gk:k}; placed.push(o); grp.push(o); }
+      members.push(grp); });
     // which vehicles stand in each one's way (fixed once the car park is laid out)
     placed.forEach((v,i)=>v.i=i);
     const under=placed.map(v=>placed.filter(o=>o!==v&&overlap(v.sweep,o.box)).map(o=>o.i));
+    for(const grp of members){ const ids=new Set(grp.map(o=>o.i)), base=under[grp[0].i].filter(j=>!ids.has(j));
+      grp.forEach((o,k)=>{ under[o.i]=base.concat(grp.slice(0,k).map(q=>q.i)); }); }
     const over=placed.map(()=>[]); under.forEach((bl,i)=>bl.forEach(j=>over[j].push(i)));
     // try several queues for this car park and keep the one whose difficulty is closest to the level's:
     // how often a player who only sends whatever matches the crowd in view gets gridlocked
@@ -478,15 +495,20 @@ function genLevel(L){
       if(i>0&&r()<P.drift){ const inn=[...Array(nC).keys()].filter(x=>!active.includes(x)); if(inn.length) active[Math.floor(r()*active.length)]=inn[Math.floor(r()*inn.length)]; }
       let from=active.filter(x=>ok.includes(x)&&x!==prev); if(!from.length) from=active.filter(x=>ok.includes(x)); if(!from.length) from=ok.filter(x=>x!==prev); if(!from.length) from=ok.length?ok:[...Array(nC).keys()];
       const c=(i>0&&r()<P.run&&ok.includes(prev)) ? prev : from[Math.floor(r()*from.length)];
-      b.c=c; prev=c; b.color=(c+off)%COLORS.length; b.mystery=r()<P.mystery; });
+      b.c=c; prev=c; b.color=(c+off)%COLORS.length; b.mystery=false; });
+    // dark '?' vehicles come in clusters, a patch of the car park you can't read until you dig into it
+    { const want=Math.round(placed.length*P.mystery); let got=0;
+      for(let tries=0; got<want && tries<40; tries++){ const seed=placed[Math.floor(r()*placed.length)], m=Math.round(4+r()*7);
+        const near=placed.filter(o=>!o.mystery).sort((a,b)=>Math.hypot(a.ux-seed.ux,a.uy-seed.uy)-Math.hypot(b.ux-seed.ux,b.uy-seed.uy));
+        for(const o of near.slice(0,Math.min(m,want-got))){ o.mystery=true; got++; } } }
     const fail=greedyFails(seq, placed, under, over, P.bays, 180, r, 6);
     const score=Math.abs(fail-P.hard);
     // the blocks come down the two big queues a few at a time, taking turns (so they reach the ring in order); ords keep the planned order between them
     const lanes=[[],[]], ords=[[],[]]; let li=1, prevC=-1, gi=0;
     let chunk=1e9; seq.forEach(b=>{ if(b.color!==prevC){ if(chunk>=90){ li=1-li; chunk=0; } prevC=b.color; } chunk+=b.cap; for(let k=0;k<b.cap;k++){ lanes[li].push(b.color); ords[li].push(gi++); } });
-    const buses=placed.map(({box,sweep,R,park,serve,c,i,...b})=>b);
+    const buses=placed.map(({box,sweep,R,park,serve,c,i,freeAt,...b})=>b);
     if(!bestLv||score<bestLv.score-1e-9||(Math.abs(score-bestLv.score)<1e-9&&buses.length>bestLv.buses.length))
-      bestLv={plan, cols:W, rows:H, shape:P.shape, buses, lanes, ords, bays:P.bays, score, fail};
+      bestLv={plan, cols:W, rows:H, shape:P.shape, buses, lanes, ords, bays:P.bays, score, fail, garages:garages.map(g=>({x:g.x,y:g.y,a:g.a,id:garages.indexOf(g)}))};
     }
     if(attempt>=7) break;
   }
@@ -505,9 +527,9 @@ let G=null, LY=null;
 function startLevel(L){
   const lv=genLevel(L);
   G={ L, cols:lv.cols, rows:lv.rows,
-    buses: lv.buses.map((b,i)=>({id:i, ...b, hidden:!!b.mystery, state:'lot', filled:0, reserved:0, shake:0, bump:null, x:0,y:0,ang:b.ua, scale:1, path:null, ps:0, bay:-1,
+    buses: lv.buses.map((b,i)=>({id:i, ...b, hidden:!!b.mystery, state:b.gk>0?'garage':'lot', filled:0, reserved:0, shake:0, bump:null, x:0,y:0,ang:b.ua, scale:1, path:null, ps:0, bay:-1,
       intro:-0.15-i*0.022, pulse:0, flash:0})),
-    shape: lv.shape, lanes: lv.lanes, ords: lv.ords, laneAnim: lv.lanes.map(()=>0), total: lv.lanes.reduce((a,l)=>a+l.length,0), loopCap: 0, delivered:0, lastPop:0,
+    shape: lv.shape, garages: lv.garages||[], lanes: lv.lanes, ords: lv.ords, laneAnim: lv.lanes.map(()=>0), total: lv.lanes.reduce((a,l)=>a+l.length,0), loopCap: 0, delivered:0, lastPop:0,
     baysOpen:lv.bays, bays:new Array(MAX_BAYS+1).fill(null),
     slots:null, offset:0, flyers:[], parts:[], texts:[], ripples:[],
     boost:{call:1, bay:1, shuffle:1, vip:1}, vipPick:false, used:0, fast:false, hold:false, shake:0,
@@ -659,6 +681,14 @@ function tapBus(b){
   P.push([bp.x,y0]); P.push([bp.x,bp.y]);
   b.path=makePath(P); b.ps=0; b.speed=cs*15;
   for(let i=0;i<5;i++) G.parts.push({x:b.x-c*b.len*cs*0.45, y:b.y-n*b.len*cs*0.45, vx:(Math.random()-.5)*40, vy:(Math.random()-.5)*40, g:0, r:0, vr:0, t:0, life:0.5, color:'rgba(255,255,255,.8)', size:4+Math.random()*4, kind:'puff'});
+  releaseGarage(b); revealCheck();
+}
+// the vehicle in a garage's doorway has left: the next one rolls out into its spot
+function releaseGarage(b){
+  if(b.garage===undefined) return;
+  const nx=G.buses.find(o=>o.garage===b.garage&&o.state==='garage'&&o.gk===b.gk+1); if(!nx) return;
+  nx.state='lot'; nx.intro=0; placeLotBus(nx);
+  const g=G.garages[b.garage]; if(g){ const x=LY.lotX0+g.x*LY.cs, y=LY.lotY0+g.y*LY.cs; burst(x,y,'#c9d3ea',8); }
   revealCheck();
 }
 function makePath(P){ const S=[0]; for(let i=1;i<P.length;i++) S.push(S[i-1]+Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1])); return {P,S,len:S[S.length-1]}; }
@@ -828,7 +858,7 @@ function sendVip(b){
   G.vipPick=false; G.boost.vip--; G.used++;
   G.bays[VIP]=b; b.bay=VIP; b.state='driving'; b.hidden=false;
   const vp=bayPos(VIP); b.path=makePath([[b.x,b.y],[b.x,b.y-LY.cs*0.8],[vp.x,vp.y]]); b.ps=0; b.speed=LY.cs*16;
-  burst(b.x,b.y,'#ffd34d',16); sfx.magic(); buzz(20); resume(); syncButtons(); revealCheck();
+  burst(b.x,b.y,'#ffd34d',16); sfx.magic(); buzz(20); resume(); syncButtons(); releaseGarage(b); revealCheck();
 }
 function extraBay(){
   if(G.boost.bay<=0){ toast('No more extra bays this level'); return; }
@@ -899,6 +929,24 @@ const MID = COLORS.map(c=>shade(c,-0.16)); MID.push(shade('#3b3550',-0.16));
 function busHeight(){ return LY.cs*0.74*0.6; }
 function vehKind(b){ return b.len<1.8?'car':b.len<2.5?'van':'bus'; }
 function vehH(b){ return busHeight()*{car:0.72,van:0.95,bus:1.12}[vehKind(b)]; }
+// a garage hut, its door facing the vehicle it lets out, with how many are still inside
+function drawGarage(g){
+  const cs=LY.cs, x=LY.lotX0+g.x*cs, y=LY.lotY0+g.y*cs, left=G.buses.filter(o=>o.garage===g.id&&o.state==='garage').length;
+  const L=cs*1.0, Wd=cs*1.15, H=cs*0.34;
+  ctx.save(); ctx.translate(x,y);
+  ctx.fillStyle='rgba(40,40,70,.16)'; ctx.beginPath(); ctx.ellipse(cs*0.06,cs*0.1,L*0.62,Wd*0.6,0,0,Math.PI*2); ctx.fill();
+  ctx.rotate(g.a);
+  ctx.fillStyle='#4f5c8c'; rr(ctx,-L/2,-Wd/2+H*0.35,L,Wd,cs*0.2); ctx.fill();
+  const gr=ctx.createLinearGradient(0,-Wd/2,0,Wd/2); gr.addColorStop(0,'#b9c6ef'); gr.addColorStop(1,'#7d8dc6');
+  ctx.fillStyle=gr; rr(ctx,-L/2,-Wd/2,L,Wd,cs*0.2); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.55)'; rr(ctx,-L*0.38,-Wd*0.36,L*0.5,Wd*0.18,cs*0.06); ctx.fill();
+  // the doorway, on the side the vehicles come out
+  ctx.fillStyle='#2b2d45'; rr(ctx,L*0.22,-Wd*0.36,L*0.3,Wd*0.72,cs*0.1); ctx.fill();
+  ctx.restore();
+  if(left>0){ const fs=Math.round(clamp(cs*0.42,10,15)); ctx.font=`700 ${fs}px ${FONT}`; const w=Math.max(fs*1.4,ctx.measureText(String(left)).width+fs*0.7), bx=x-w/2, by=y-cs*0.62-fs*0.7;
+    ctx.fillStyle='#fff'; rr(ctx,bx-2,by-2,w+4,fs*1.4+4,fs*0.4); ctx.fill(); ctx.fillStyle='#e9792f'; rr(ctx,bx,by,w,fs*1.4,fs*0.35); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(String(left),x,by+fs*0.72); }
+}
 function drawBus(b){
   const cs=LY.cs, kind=vehKind(b), Lp=b.len*cs-cs*0.13, Wp=cs*(kind==='car'?0.74:0.8), ci=b.hidden&&b.state==='lot'?MYS:b.color;
   let x=b.x, y=b.y;
@@ -1004,19 +1052,15 @@ function renderStatic(){
   c.fillStyle='#726c86'; c.fillRect(LY.sideL-rw/2, LY.roadY-rw/2, LY.sideR-LY.sideL+rw, rw);
   c.strokeStyle='rgba(255,255,255,.75)'; c.setLineDash([cs*0.28,cs*0.24]); c.lineWidth=2.5; c.lineCap='butt';
   c.beginPath(); c.moveTo(0, LY.roadY); c.lineTo(W, LY.roadY); c.stroke(); c.setLineDash([]);
-  // the car park
-  const lx=LY.lotX0-cs*0.14, ly=LY.lotY0-cs*0.14, lw=LY.lotX1-LY.lotX0+cs*0.28, lh=LY.lotY1-LY.lotY0+cs*0.28;
-  c.fillStyle='#5f5a74'; rr(c,lx,ly+4,lw,lh,cs*0.28); c.fill();
-  const ag=c.createLinearGradient(0,ly,0,ly+lh); ag.addColorStop(0,'#86809b'); ag.addColorStop(1,'#7a7490'); c.fillStyle=ag; rr(c,lx,ly,lw,lh,cs*0.28); c.fill();
-  for(let i=0;i<lw*lh/60;i++){ c.fillStyle=r()<.5?'rgba(255,255,255,.05)':'rgba(0,0,0,.05)'; c.fillRect(lx+r()*lw,ly+r()*lh,1.5,1.5); }
-  { const step=Math.max(2,cs/6); c.fillStyle='rgba(255,255,255,.07)';
-    for(let ux=0;ux<G.cols;ux+=step/cs) for(let uy=0;uy<G.rows;uy+=step/cs) if(inShape(G.shape,ux,uy,G.cols,G.rows)) c.fillRect(LY.lotX0+ux*cs,LY.lotY0+uy*cs,step+0.5,step+0.5);
-    c.strokeStyle='rgba(255,255,255,.55)'; c.lineWidth=2; c.setLineDash([cs*0.22,cs*0.16]); c.beginPath(); let first=true;
-    const N=160, cx=G.cols/2, cy=G.rows/2;
-    for(let i=0;i<=N;i++){ const a=i/N*Math.PI*2; let lo=0, hi=Math.hypot(cx,cy)*1.2;
-      for(let k=0;k<22;k++){ const m=(lo+hi)/2; inShape(G.shape,cx+Math.cos(a)*m,cy+Math.sin(a)*m,G.cols,G.rows)?lo=m:hi=m; }
-      const px=LY.lotX0+(cx+Math.cos(a)*(lo+0.18))*cs, py=LY.lotY0+(cy+Math.sin(a)*(lo+0.18))*cs; first?c.moveTo(px,py):c.lineTo(px,py); first=false; }
-    c.closePath(); c.stroke(); c.setLineDash([]); }
+  // the car park: open paving, no fence; the vehicles make the shape
+  const lx=LY.lotX0-cs*0.5, ly=LY.lotY0-cs*0.5, lw=LY.lotX1-LY.lotX0+cs, lh=LY.lotY1-LY.lotY0+cs*0.75;
+  c.fillStyle='#c4c8d6'; rr(c,lx,ly+4,lw,lh,cs*0.5); c.fill();
+  const ag=c.createLinearGradient(0,ly,0,ly+lh); ag.addColorStop(0,'#e4e7ef'); ag.addColorStop(1,'#d8dce7'); c.fillStyle=ag; rr(c,lx,ly,lw,lh,cs*0.5); c.fill();
+  { c.save(); rr(c,lx,ly,lw,lh,cs*0.5); c.clip(); c.strokeStyle='rgba(120,128,160,.10)'; c.lineWidth=1; const t=cs*0.8;
+    for(let x=lx;x<lx+lw;x+=t){ c.beginPath(); c.moveTo(x,ly); c.lineTo(x,ly+lh); c.stroke(); }
+    for(let y=ly;y<ly+lh;y+=t){ c.beginPath(); c.moveTo(lx,y); c.lineTo(lx+lw,y); c.stroke(); }
+    for(let i=0;i<lw*lh/80;i++){ c.fillStyle=r()<.5?'rgba(255,255,255,.18)':'rgba(80,90,120,.05)'; c.fillRect(lx+r()*lw,ly+r()*lh,1.5,1.5); }
+    c.restore(); }
   // bus stop bays
   for(let j=0;j<MAX_BAYS;j++){
     const p=bayPos(j), w=LY.bw*0.88, h=LY.bayH, open=j<G.baysOpen, bx=p.x-w/2;
@@ -1102,6 +1146,7 @@ function draw(){
     for(const [y,x,c,ph] of list) stampBuddy(x, y-Math.abs(Math.sin(ph*0.13))*pr*0.35, pr, c); }
   // buses: lot first, then parked, then the ones on the move on top
   for(const b of G.buses.filter(b=>b.state==='lot').sort((a,b)=>a.y-b.y)) drawBus(b);
+  for(const g of G.garages) drawGarage(g);
   for(const b of G.buses) if(b.state==='parked') drawBus(b);
   for(const b of G.buses) if(b.state==='driving'||b.state==='leaving') drawBus(b);
   // seats still to fill, under each bus in a bay
