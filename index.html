@@ -302,24 +302,24 @@ function buzz(ms){ if(navigator.vibrate) try{ navigator.vibrate(ms); }catch(e){}
 function levelTier(L){ return L>=10&&L%10===0 ? 2 : L>=5&&L%5===0 ? 1 : 0; }
 function levelParams(L0){
   const tier=levelTier(L0), L=L0+[0,5,10][tier];
-  const colorTable=[3,4,4,5,5,5,6,6,6,6,7,7,7,7,8];
+  const colorTable=[4,5,5,6,6,6,7,7,7,7,8];
   const shapes=['rect','rect','oval','rect','heart','octagon','rect','oval','heart','rect','octagon'];
   // size the car park to the number of vehicles, so it's always packed
-  const target=Math.min(L<2?18:22+Math.round(L*0.9), 40), shape=shapes[(L0-1)%shapes.length];
+  const target=Math.min(40+Math.round(L*2), 76), shape=tier?'rect':shapes[(L0-1)%shapes.length];
   const per={rect:0.44, oval:0.34, octagon:0.36, heart:0.28}[shape], w=Math.max(6, Math.round(Math.sqrt(target/per/1.2)));
   return {
     cols: w, rows: Math.round(w*1.2), shape, target,
     nColors: L<=colorTable.length ? colorTable[L-1] : 8,
     diag: L<3 ? 0 : Math.min(0.06+L*0.015, 0.3),  // share parked at a slant
-    sizes: L<3 ? [0.2,0.45,0.35] : [0.15,0.4,0.45], // car, van, long bus
+    sizes: [0.4,0.35,0.25],                      // car, van, long bus
     greed: Math.min(0.35+L*0.05, 0.85),          // how hard the car park is built to box vehicles in
-    mystery: L<8 ? 0 : Math.min(0.06+(L-8)*0.01, 0.16),  // dark '?' buses: colour shown once they can drive out
-    run: L<2 ? 0.6 : Math.min(0.85+L*0.01, 0.95), // chance a vehicle shares the colour of the one before it in the queue: giant blocks
-    dig: L<2 ? 0.15 : Math.min(0.55+L*0.04, 0.9),   // how often the next busload belongs to a vehicle buried under others
-    bays: L<3 ? 5 : 4, tier,
+    mystery: L<6 ? 0 : Math.min(0.06+(L-6)*0.01, 0.16),  // dark '?' buses: colour shown once they can drive out
+    run: Math.min(0.85+L*0.01, 0.94),            // chance a vehicle shares the colour of the one before it in the queue: giant blocks
+    dig: Math.min(0.5+L*0.04, 0.9),                // how often the next busload belongs to a vehicle buried under others
+    bays: 4, tier,
   };
 }
-const SIZES=[{len:1.5,cap:20},{len:2,cap:40},{len:3,cap:60}];
+const SIZES=[{len:1.5,cap:12},{len:2,cap:20},{len:3,cap:30}];
 const HW=0.5;                                    // half a vehicle's footprint width, in lot units (it's drawn a bit narrower)
 function hl(len){ return len/2; }
 // a vehicle's footprint as a box: centre, unit axis along it, half length, half width; ext stretches it forward
@@ -346,7 +346,7 @@ function inShape(shape,x,y,W,H){
 function genLevel(L){
   const P=levelParams(L); let bestLv=null;
   for(let attempt=0; attempt<30; attempt++){
-    const r=mulberry32(L*7919+attempt*104729+11), {cols:W,rows:H}=P;
+    const r=mulberry32(L*7919+attempt*104729+11); let W=P.cols, H=P.rows;
     let placed=[];
     const fits=(x,y,a,len,skip)=>{ const box=obb(x,y,a,len), R=hl(len)+HW;
       if(!corners(box).every(([px,py])=>inShape(P.shape,px,py,W,H))) return null;
@@ -373,6 +373,8 @@ function genLevel(L){
           if(f) placed.push(make(x,y,a,len,z,f)); }
       }
     };
+    // a car park only just big enough: packed bumper to bumper, not thinned out into gaps
+    for(let shrink=0;;shrink++){ placed=[];
     fillBlock(0,0,W,H);
     // a few at a slant, where they fit, once the levels get going
     if(P.diag) for(let c=0;c<Math.round(placed.length*P.diag);c++){ const v=placed[Math.floor(r()*placed.length)], a=v.ua+Math.PI/4*(r()<0.5?1:-1), f=fits(v.ux,v.uy,a,v.len,v); if(f) Object.assign(v,make(v.ux,v.uy,a,v.len,v.size,f)); }
@@ -382,6 +384,8 @@ function genLevel(L){
       opts.sort((a,b)=>a[2]-b[2]);
       for(const [size,a] of opts){ const len=SIZES[size].len, f=fits(x,y,a,len); if(f){ placed.push(make(x,y,a,len,size,f)); break; } }
     }
+    if(placed.length<=P.target*1.1||W<=6||shrink>=8) break;
+    W--; H=Math.round(W*P.rows/P.cols); }
     // fewer vehicles on easier levels: take some away at random
     while(placed.length>P.target) placed.splice(Math.floor(r()*placed.length),1);
     if(window.__dbg) window.__dbg.push(placed.length);
