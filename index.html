@@ -164,7 +164,7 @@ function buildGraph(ac){
   g.verb=ac.createConvolver(); g.verb.buffer=ir;
   const vg=ac.createGain(); vg.gain.value=0.32; g.verb.connect(vg); vg.connect(g.master);
   g.music=ac.createGain(); g.music.gain.value=0; g.music.connect(g.master);
-  g.sfx=ac.createGain(); g.sfx.gain.value=store.sound?1:0; g.sfx.connect(g.master);
+  g.sfx=ac.createGain(); g.sfx.gain.value=1.35; g.sfx.connect(g.master);
   const nl=ac.sampleRate; g.noise=ac.createBuffer(1,nl,ac.sampleRate); const nd=g.noise.getChannelData(0); for(let i=0;i<nl;i++) nd[i]=Math.random()*2-1;
   return g;
 }
@@ -240,7 +240,7 @@ function unlockAudio(){
   if(music.wanted&&store.music&&!music.playing) music.start();
 }
 for(const ev of ['touchend','click','pointerup','keydown']) document.addEventListener(ev,unlockAudio,true);
-const music={ playing:false, step:0, next:0, timer:0, level:0.85, fresh:false,
+const music={ playing:false, step:0, next:0, timer:0, level:0.68, fresh:false,
   wanted:false,
   start(){ this.wanted=true; if(!store.music||this.playing||!AC) return; this.playing=true; this.step=0; this.fresh=true;
     this.timer=setInterval(()=>this.tick(),25); this.tick(); },
