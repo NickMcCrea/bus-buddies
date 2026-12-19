@@ -6,16 +6,19 @@ A cosy colour-matching bus puzzle. No ads, no tracking, no accounts: one HTML fi
 
 - **Tap a bus** in the car park to drive it out. It needs a clear road ahead (follow its arrow).
   It drives round to a free **bay**.
-- **Buddies** stand packed in a ring above the bays, three abreast, and the ring keeps turning. At the bottom is the way out: anyone whose bus is parked walks down to it (the fullest bus of their colour first). Two big queues come in from off the top of the screen and pour into the empty places as they pass, so you only see the front of what's coming. People arrive in giant blocks of one colour. Cars seat 20, vans 40 and long buses 60.
+- **Buddies** stand packed in a ring above the bays (an oval, a heart or a square, changing from level to level), three abreast, and the ring keeps turning. At the bottom is the way out: anyone whose bus is parked walks down to it (the fullest bus of their colour first). Two big queues come in from off the top of the screen and pour into the empty places as they pass, so you only see the front of what's coming. People arrive in giant blocks of one colour. Cars seat 20, vans 40 and long buses 60.
   A full bus toots and drives off. A bus parked for a colour that isn't coming yet just waits, so dig out the right buses in the right order.
 - On the title screen, **Levels** lets you replay any level you've reached (with the stars you earned), and **Start over** goes back to Level 1 after asking.
 - Don't fill every bay with buses nobody on the pavement can board: that's **gridlock**.
-- **Hold the pavement** (or press *Speed up*) to hurry everyone along.
+- **Hold the ring** to hurry everyone along.
+- Every 5th level is **Hard** and every 10th **Super Hard**.
 
 Free helpers on every level (no ads, ever):
 
 - 📣 **Call buddies**: everyone your parked buses are waiting for jumps to the front.
-- 🅿️ **Extra bay**: opens one more bay.
+- 🔀 **Shuffle**: the buses still in the car park swap colours (only with buses of the same size).
+- 👑 **VIP**: tap any bus, even a boxed-in one, and it flies straight to the gold VIP bay.
+- ➕ **Extra bay**: tap the first + bay to open it.
 
 Finish a level without helpers for 3 stars. Progress is saved on the device.
 

@@ -31,6 +31,8 @@
   .pill { background:var(--card); border-radius:999px; box-shadow:0 3px 0 rgba(40,60,30,.25); }
   #levelBox { display:flex; flex-direction:column; align-items:center; padding:5px 16px 7px; min-width:118px; }
   #levelLabel { font-weight:700; font-size:17px; white-space:nowrap; line-height:1.1; }
+  .tier { display:block; font-size:11px; letter-spacing:.6px; text-transform:uppercase; color:#8a4dff; margin-bottom:-1px; }
+  .tier.t2 { color:#ff4f6d; }
   #levelBar { width:100%; height:7px; border-radius:9px; background:#efe5d3; overflow:hidden; margin-top:3px; }
   #levelFill { height:100%; width:0; background:linear-gradient(90deg,#ffb347,#ff7a59); border-radius:9px; transition:width .35s; }
   .round { width:42px; height:42px; border-radius:50%; font-size:19px; display:flex; align-items:center; justify-content:center; }
@@ -109,8 +111,8 @@
 </header>
 <footer>
   <button class="boost" id="btnCall"><span class="ico">📣</span>Call buddies<span class="n" id="nCall">2</span></button>
-  <button class="boost" id="btnBay"><span class="ico">🅿️</span>Extra bay<span class="n" id="nBay">1</span></button>
-  <button class="boost" id="btnFast"><span class="ico">⏩</span>Speed up</button>
+  <button class="boost" id="btnShuffle"><span class="ico">🔀</span>Shuffle<span class="n" id="nShuffle">1</span></button>
+  <button class="boost" id="btnVip"><span class="ico">👑</span>VIP<span class="n" id="nVip">1</span></button>
 </footer>
 <div id="overlay" class="hidden"><div class="card" id="card"></div></div>
 <div id="title">
@@ -135,6 +137,7 @@ const DIRS = [[0,-1],[1,0],[0,1],[-1,0]];           // up, right, down, left
 const DIR_ANG = [-Math.PI/2, 0, Math.PI/2, Math.PI];
 const COLORS = ['#f2453d','#3fa7ff','#3ccf7a','#ffc93c','#a46bff','#ff8c42','#ff7ad9','#a0704f'];
 const MAX_BAYS = 7;
+const VIP = MAX_BAYS;                                 // the VIP bay, left of the others: any bus can be flown there
 const ABREAST = 3;                                   // buddies side by side in the ring and the queues
 
 function hexToRgb(h){ const n=parseInt(h.slice(1),16); return [n>>16&255,n>>8&255,n&255]; }
@@ -295,11 +298,14 @@ addEventListener('pageshow',()=>{ if(AC&&!document.hidden) try{ AC.resume(); }ca
 function buzz(ms){ if(navigator.vibrate) try{ navigator.vibrate(ms); }catch(e){} }
 
 // ---------- levels ----------
-function levelParams(L){
+// every 5th level is Hard and every 10th Super Hard: they play like a level further on
+function levelTier(L){ return L>=10&&L%10===0 ? 2 : L>=5&&L%5===0 ? 1 : 0; }
+function levelParams(L0){
+  const tier=levelTier(L0), L=L0+[0,5,10][tier];
   const colorTable=[3,4,4,5,5,5,6,6,6,6,7,7,7,7,8];
   const shapes=['rect','rect','oval','rect','heart','octagon','rect','oval','heart','rect','octagon'];
   // size the car park to the number of vehicles, so it's always packed
-  const target=Math.min(L<2?18:22+Math.round(L*0.9), 40), shape=shapes[(L-1)%shapes.length];
+  const target=Math.min(L<2?18:22+Math.round(L*0.9), 40), shape=shapes[(L0-1)%shapes.length];
   const per={rect:0.44, oval:0.34, octagon:0.36, heart:0.28}[shape], w=Math.max(6, Math.round(Math.sqrt(target/per/1.2)));
   return {
     cols: w, rows: Math.round(w*1.2), shape, target,
@@ -310,7 +316,7 @@ function levelParams(L){
     mystery: L<8 ? 0 : Math.min(0.06+(L-8)*0.01, 0.16),  // dark '?' buses: colour shown once they can drive out
     run: L<2 ? 0.6 : Math.min(0.85+L*0.01, 0.95), // chance a vehicle shares the colour of the one before it in the queue: giant blocks
     dig: L<2 ? 0.15 : Math.min(0.55+L*0.04, 0.9),   // how often the next busload belongs to a vehicle buried under others
-    bays: L<3 ? 5 : 4,
+    bays: L<3 ? 5 : 4, tier,
   };
 }
 const SIZES=[{len:1.5,cap:20},{len:2,cap:40},{len:3,cap:60}];
@@ -446,11 +452,13 @@ function startLevel(L){
     buses: lv.buses.map((b,i)=>({id:i, ...b, hidden:!!b.mystery, state:'lot', filled:0, reserved:0, shake:0, bump:null, x:0,y:0,ang:b.ua, scale:1, path:null, ps:0, bay:-1,
       intro:-0.15-i*0.022, pulse:0, flash:0})),
     shape: lv.shape, lanes: lv.lanes, ords: lv.ords, laneAnim: lv.lanes.map(()=>0), total: lv.lanes.reduce((a,l)=>a+l.length,0), loopCap: 0, delivered:0, lastPop:0,
-    baysOpen:lv.bays, bays:new Array(MAX_BAYS).fill(null),
+    baysOpen:lv.bays, bays:new Array(MAX_BAYS+1).fill(null),
     slots:null, offset:0, flyers:[], parts:[], texts:[], ripples:[],
-    boost:{call:2, bay:1}, used:0, fast:false, hold:false, shake:0,
+    boost:{call:1, bay:1, shuffle:1, vip:1}, vipPick:false, used:0, fast:false, hold:false, shake:0,
     mode:'play', stuckT:0, time:0 };
-  $('levelLabel').textContent='Level '+L; $('titleLvl').textContent='Level '+L;
+  const tier=levelTier(L);
+  $('levelLabel').innerHTML=(tier?`<span class="tier t${tier}">${tier===2?'Super Hard':'Hard'}</span>`:'')+'Level '+L; $('titleLvl').textContent='Level '+L;
+  if(tier) setTimeout(()=>{ if(G&&G.L===L&&G.mode==='play') toast(tier===2?'Super Hard level!':'Hard level!'); },500);
   hideOverlay(); layout(); syncButtons(); syncProgress(); music.unduck();
   // the ring is already full, the front of the crowd at the way out to the bays
   { const K=G.slots.length, h=exitSlot(), n=Math.min(G.loopCap,K);
@@ -474,28 +482,36 @@ function layout(){
   const roadY=lotY0-cs*0.55;
   const padX=Math.max(10,(W-Math.min(W-20, 520))/2);
   const x0=padX, x1=W-padX;
-  const bw=(x1-x0)/MAX_BAYS;
+  const bw=(x1-x0)/(MAX_BAYS+1);
   const bayH=Math.min(cs*2.3, (roadY-top)*0.42);
   const bayY1=roadY-cs*0.45, bayY0=bayY1-bayH;
   const bayScale=Math.min(bayH*0.9/(3*cs*0.92), bw*0.86/(cs*0.74));
   // the queue: a thick ring of buddies just above the bays, fed by two big queues that come in from off the top of the screen
   const A=ABREAST, qBot=bayY0-Math.max(10,cs*0.3);
   const pr=clamp(W*0.02,6.5,10), dd=pr*1.8, T=dd*A+pr*0.9;
-  const cx=W/2, rw=Math.min(W*0.5-T*1.75-4, 230)*0.84;
+  const cx=W/2, rw=Math.min(W*0.5-T*1.85-4, 230)*0.84;
   const ry1=qBot-T/2-4, ry0=Math.max(top+T/2+2, ry1-Math.max(T*2.2, rw*0.95));
-  const rr=Math.min((ry1-ry0)/2, rw*0.9);
-  const loop=buildLoop(cx-rw, ry0, cx+rw, ry1, rr);
+  const ringShape=['oval','heart','square'][(G.L-1)%3];
+  const rr=ringShape==='square' ? Math.min(T*0.85,(ry1-ry0)/2) : Math.min((ry1-ry0)/2, rw*0.9);
+  const loop=ringShape==='heart' ? buildHeart(cx-rw*1.08, ry0-T*0.15, cx+rw*1.08, ry1) : buildLoop(cx-rw, ry0, cx+rw, ry1, rr);
+  loop.shape=ringShape;
   const ranks=Math.floor(loop.P/(dd*0.84)), rankSp=loop.P/ranks, K=ranks*A;
   LY={dpr,W,H,top,bottom,cs,lotX0,lotY0,lotX1:lotX0+lotW,lotY1,roadY,x0,x1,bw,bayY0,bayY1,bayH,qBot,rr,loop,K,rankSp,bayScale,pr,dd,T,cx,
       sideL:lotX0-cs*0.5, sideR:lotX0+lotW+cs*0.5, rw:cs*0.78};
-  LY.exitS=loop.sBottom+(loop.x1-rr-cx); LY.mouth={x:cx, y:ry1+T/2+3};
-  LY.feed=[0,1].map(k=>{ const sg=k?1:-1, fx=cx+sg*(rw+T*1.25), my=(ry0+ry1)/2, ex=cx+sg*(rw+T*0.5), cr=T*0.75, pts=[];
+  { // the way out: the lowest point of the ring, nearest the middle
+    let ymax=-1e9; for(const p of loop.pts) ymax=Math.max(ymax,p[1]);
+    let bi=0, bd=1e9; loop.pts.forEach((p,i)=>{ if(p[1]<ymax-1.5) return; const d=Math.abs(p[0]-cx); if(d<bd){ bd=d; bi=i; } });
+    LY.exitS=loop.S[bi]; LY.exitPt={x:loop.pts[bi][0], y:loop.pts[bi][1]}; LY.mouth={x:LY.exitPt.x, y:LY.exitPt.y+T/2+3}; }
+  LY.feed=[0,1].map(k=>{ const sg=k?1:-1;
+    // each big queue meets the ring at its outermost point on that side
+    let side=loop.pts[0]; for(const p of loop.pts) if(sg*p[0]>sg*side[0]||(p[0]===side[0]&&p[1]>side[1])) side=p;
+    const fx=side[0]+sg*T*1.25, my=side[1], ex=side[0]+sg*T*0.5, cr=T*0.75, pts=[];
     // built from where it meets the ring, back up and off the top of the screen
     const n=12; pts.push([ex,my]); pts.push([fx-sg*cr,my]);
     for(let i=1;i<=n;i++){ const a=i/n*Math.PI/2; pts.push([fx-sg*cr*Math.cos(a), my-cr*Math.sin(a)]); }
     pts.push([fx,-T]);
     const S=[0]; for(let i=1;i<pts.length;i++) S.push(S[i-1]+Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]));
-    let bi=0, bd=1e9; loop.pts.forEach((pt,i)=>{ const dd2=Math.hypot(pt[0]-(cx+sg*rw),pt[1]-my); if(dd2<bd){ bd=dd2; bi=i; } });
+    let bi=0, bd=1e9; loop.pts.forEach((pt,i)=>{ const dd2=Math.hypot(pt[0]-side[0],pt[1]-my); if(dd2<bd){ bd=dd2; bi=i; } });
     return {pts,S,len:S[S.length-1],gate:loop.S[bi]}; });
   const old=G.slots; G.slots=new Array(K).fill(-1); G.lag=new Array(K).fill(0); G.side=[...Array(K).keys()].map(sideOf);
   G.loopCap=K;
@@ -521,13 +537,24 @@ function buildLoop(x0,y0,x1,y1,rr){
   const P=S[pts.length];
   return {pts,S,P,x0,y0,x1,y1,rr, sBottom:S[bottomStart]};
 }
+// a heart-shaped ring, its tip at the bottom, going round the same way as the others
+function buildHeart(x0,y0,x1,y1){
+  const raw=[]; const N=360;
+  for(let i=0;i<N;i++){ const t=i/N*Math.PI*2, sn=Math.sin(t); raw.push([16*sn*sn*sn, -(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t))]); }
+  let a=1e9,b=-1e9,c=1e9,d=-1e9; for(const [x,y] of raw){ a=Math.min(a,x); b=Math.max(b,x); c=Math.min(c,y); d=Math.max(d,y); }
+  const pts=raw.map(([x,y])=>[x0+(x-a)/(b-a)*(x1-x0), y0+(y-c)/(d-c)*(y1-y0)]);
+  const S=[0]; for(let i=1;i<=pts.length;i++){ const p=pts[i-1], q=pts[i%pts.length]; S.push(S[i-1]+Math.hypot(q[0]-p[0],q[1]-p[1])); }
+  return {pts,S,P:S[pts.length],x0,y0,x1,y1,rr:(y1-y0)/3};
+}
 function loopPos(s){
   const {pts,S,P}=LY.loop; s=((s%P)+P)%P;
   let lo=0, hi=pts.length-1; while(lo<hi){ const m=(lo+hi+1)>>1; if(S[m]<=s) lo=m; else hi=m-1; }
   const a=pts[lo], b=pts[(lo+1)%pts.length], seg=S[lo+1]-S[lo]||1, t=(s-S[lo])/seg;
   return {x:lerp(a[0],b[0],t), y:lerp(a[1],b[1],t), dx:(b[0]-a[0])/seg, dy:(b[1]-a[1])/seg};
 }
-function bayPos(j){ return {x:LY.x0+LY.bw*(j+0.5), y:(LY.bayY0+LY.bayY1)/2}; }
+function bayPos(j){ return {x:LY.x0+LY.bw*(j===VIP?0.5:j+1.5), y:(LY.bayY0+LY.bayY1)/2}; }
+// the buses waiting in the bays, the VIP bay's included
+function activeBays(){ const r=[]; for(let j=0;j<G.baysOpen;j++) if(G.bays[j]) r.push(G.bays[j]); if(G.bays[VIP]) r.push(G.bays[VIP]); return r; }
 function sideOf(i){ return (i%ABREAST)-(ABREAST-1)/2; }
 // where buddy i on the ring is drawn (it may still be catching up after the crowd shuffled forward)
 function slotPos(i){ const s=G.offset+(Math.floor(i/ABREAST)-G.lag[i]/ABREAST+(i%ABREAST===1?0.5:0))*LY.rankSp, p=loopPos(s), o=G.side[i]*LY.dd;
@@ -610,7 +637,7 @@ function stepLoop(dt){
   G.offset=(G.offset+d)%P;
   const crossed=(p,prev)=>((p-prev)%P+P)%P<d;
   // one bus of a colour fills at a time: buddies board the fullest one, so it leaves and frees its bay
-  const first={}; for(let j=0;j<G.baysOpen;j++){ const b=G.bays[j]; if(!b||b.state!=='parked'||b.reserved>=b.cap) continue;
+  const first={}; for(const b of activeBays()){ if(b.state!=='parked'||b.reserved>=b.cap) continue;
     const f=first[b.color]; if(!f||b.reserved>f.reserved||(b.reserved===f.reserved&&b.bay<f.bay)) first[b.color]=b; }
   let count=onLoop(), q=nextLane();
   for(let i=0;i<G.slots.length;i++){
@@ -693,10 +720,10 @@ function update(dt){
   }
 }
 function isStuck(){
-  if(G.flyers.length) return false;
+  if(G.flyers.length||G.vipPick) return false;
   if(G.buses.some(b=>b.state==='driving')) return false;
   for(let j=0;j<G.baysOpen;j++) if(!G.bays[j]) return false;      // a bay is free: you can still move
-  const need=new Set(); for(let j=0;j<G.baysOpen;j++){ const b=G.bays[j]; if(b.reserved<b.cap) need.add(b.color); }
+  const need=new Set(); for(const b of activeBays()) if(b.reserved<b.cap) need.add(b.color);
   if(G.slots.some(c=>need.has(c))) return false;
   const loopFull=onLoop()>=Math.min(G.loopCap,G.slots.length);
   if(waitingCount() && !loopFull) return false;
@@ -708,14 +735,14 @@ function callBuddies(){
   if(G.boost.call<=0||G.mode==='won') return false;
   // everyone waiting for a parked bus jumps the queue; anyone with nowhere to go steps back off the pavement
   const need={}; let any=false;
-  for(let j=0;j<G.baysOpen;j++){ const b=G.bays[j]; if(b){ need[b.color]=(need[b.color]||0)+(b.cap-b.reserved); any=true; } }
+  for(const b of activeBays()){ need[b.color]=(need[b.color]||0)+(b.cap-b.reserved); any=true; }
   if(!any){ toast('Send a bus to a bay first'); return false; }
   const K=G.slots.length, cap=Math.min(K,G.loopCap), h=exitSlot(), front=[], keepLoop=[];
   for(let k=0;k<K;k++){ const c=G.slots[((h-k)%K+K)%K]; if(c<0) continue; if(need[c]>0){ need[c]--; front.push(c); } else keepLoop.push(c); }
   const lanes=G.lanes.map(l=>l.slice()), ords=G.ords.map(o=>o.slice()); let pulled=0;
   lanes.forEach((lane,k)=>{ const keep=[], ko=[]; lane.forEach((c,i)=>{ if(need[c]>0&&front.length<cap){ need[c]--; front.push(c); pulled++; } else { keep.push(c); ko.push(ords[k][i]); } }); lanes[k]=keep; ords[k]=ko; });
   if(!front.length||(!pulled&&front.length===K-G.slots.filter(c=>c<0).length-keepLoop.length&&!keepLoop.length)){ toast('Nobody is waiting for those buses yet'); return false; }
-  G.boost.call--; G.used++; G.lanes=lanes; G.ords=ords;
+  G.boost.call--; G.used++; G.lanes=lanes; G.ords=ords; G.vipPick=false;
   for(let i=0;i<K;i++){ G.slots[i]=-1; G.lag[i]=0; G.side[i]=sideOf(i); }
   const onto=front.concat(keepLoop), back=onto.splice(cap);
   onto.forEach((c,n)=>{ G.slots[((h-n)%K+K)%K]=c; });
@@ -724,16 +751,40 @@ function callBuddies(){
   for(let i=0;i<K;i++) if(G.slots[i]>=0&&i%5===0){ const p=slotPos(i); burst(p.x,p.y,COLORS[G.slots[i]],2); }
   return true;
 }
+function shuffleBuses(){
+  if(G.boost.shuffle<=0||G.mode==='won') return false;
+  const lot=G.buses.filter(b=>b.state==='lot');
+  if(lot.length<2){ toast('Nothing left to shuffle'); return false; }
+  G.boost.shuffle--; G.used++; G.vipPick=false;
+  // colours swap between vehicles of the same size, so every busload still has a bus
+  for(const cap of [...new Set(lot.map(b=>b.cap))]){ const grp=lot.filter(b=>b.cap===cap), cols=grp.map(b=>b.color);
+    for(let i=cols.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [cols[i],cols[j]]=[cols[j],cols[i]]; }
+    grp.forEach((b,i)=>{ b.color=cols[i]; b.flash=0.5; b.pulse=1; }); }
+  for(const b of lot) if(!b.hidden) burst(b.x,b.y,COLORS[b.color],3);
+  sfx.magic(); buzz(20); resume(); syncButtons(); return true;
+}
+function pickVip(){
+  if(G.boost.vip<=0||G.bays[VIP]||G.mode==='won') return;
+  G.vipPick=!G.vipPick; syncButtons(); sfx.tap();
+  if(G.vipPick) toast('Tap any bus to fly it to the VIP bay');
+}
+function sendVip(b){
+  G.vipPick=false; G.boost.vip--; G.used++;
+  G.bays[VIP]=b; b.bay=VIP; b.state='driving'; b.hidden=false;
+  const vp=bayPos(VIP); b.path=makePath([[b.x,b.y],[b.x,b.y-LY.cs*0.8],[vp.x,vp.y]]); b.ps=0; b.speed=LY.cs*16;
+  burst(b.x,b.y,'#ffd34d',16); sfx.magic(); buzz(20); resume(); syncButtons(); revealCheck();
+}
 function extraBay(){
-  if(G.boost.bay<=0||G.baysOpen>=MAX_BAYS||G.mode==='won') return;
+  if(G.boost.bay<=0){ toast('No more extra bays this level'); return; }
+  if(G.baysOpen>=MAX_BAYS||G.mode==='won') return;
   G.boost.bay--; G.used++; G.baysOpen++; sfx.magic(); buzz(20); resume(); syncButtons(); renderStatic();
   const p=bayPos(G.baysOpen-1); burst(p.x,p.y,'#ffd23f',18); floatText(p.x,LY.bayY0-4,'New bay!',3);
 }
 function resume(){ if(G.mode==='stuck'){ G.mode='play'; G.stuckT=0; hideOverlay(); music.unduck(); } }
 function syncButtons(){
   $('nCall').textContent=G.boost.call; $('btnCall').disabled=G.boost.call<=0;
-  $('nBay').textContent=G.boost.bay; $('btnBay').disabled=G.boost.bay<=0||G.baysOpen>=MAX_BAYS;
-  $('btnFast').classList.toggle('on',G.fast);
+  $('nShuffle').textContent=G.boost.shuffle; $('btnShuffle').disabled=G.boost.shuffle<=0;
+  $('nVip').textContent=G.boost.vip; $('btnVip').disabled=G.boost.vip<=0||!!G.bays[VIP]; $('btnVip').classList.toggle('on',!!G.vipPick);
   $('btnSound').classList.toggle('off',!store.sound); $('btnMusic').classList.toggle('off',!store.music);
 }
 function syncProgress(){ $('levelFill').style.width=(G.total?100*G.delivered/G.total:0)+'%'; }
@@ -746,6 +797,8 @@ function confetti(){ for(let i=0;i<140;i++){ G.parts.push({x:Math.random()*LY.W,
 function floatText(x,y,text,ci){ G.texts.push({x,y,text,ci,t:0}); }
 
 // ---------- drawing helpers ----------
+function badge(x,y,n){ ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(x,y,10,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#ff6a4a'; ctx.beginPath(); ctx.arc(x,y,8,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font=`700 11px ${FONT}`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(String(n),x,y+0.5); }
 function rr(c,x,y,w,h,r){ r=Math.min(r,w/2,h/2); c.beginPath(); c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r); c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath(); }
 function star(c,x,y,r){ c.beginPath(); for(let i=0;i<10;i++){ const a=-Math.PI/2+i*Math.PI/5, rad=i%2?r*0.45:r; c.lineTo(x+Math.cos(a)*rad,y+Math.sin(a)*rad); } c.closePath(); }
 
@@ -843,7 +896,7 @@ function drawBus(b){
   if(b.flash>0){ ctx.fillStyle=`rgba(255,80,80,${b.flash*0.7})`; rr(ctx,-Lp/2,-Wp/2,Lp,Wp,Wp*0.3); ctx.fill(); }
   ctx.restore();
   // counter: seats still to fill
-  if(b.state!=='leaving'&&!(b.hidden&&b.state==='lot')){
+  if(b.state==='lot'&&!b.hidden){
     const left=b.cap-b.filled, fs=Math.round(cs*0.3*s*(1+0.25*pulse)), off=b.state==='lot'?Lp/2-Wp*0.5:Lp*0.08, cx=x-Math.cos(b.ang)*off*s, cy=base-H-Math.sin(b.ang)*off*s;
     ctx.font=`700 ${fs}px ${FONT}`; ctx.textAlign='center'; ctx.textBaseline='middle';
     const w=Math.max(fs*1.2, ctx.measureText(String(left)).width+fs*0.6);
@@ -898,22 +951,28 @@ function renderStatic(){
       c.strokeStyle='#7fae6e'; c.lineWidth=3; c.lineCap='round'; c.beginPath(); c.moveTo(p.x-rad*0.5,p.y); c.lineTo(p.x+rad*0.5,p.y); c.moveTo(p.x,p.y-rad*0.5); c.lineTo(p.x,p.y+rad*0.5); c.stroke();
     }
   }
+  { // the VIP bay
+    const p=bayPos(VIP), w=LY.bw*0.88, h=LY.bayH, bx=p.x-w/2; used.push([bx,LY.bayY0,w,h]);
+    c.fillStyle='#c9962a'; rr(c,bx,LY.bayY0+3,w,h,12); c.fill();
+    const g=c.createLinearGradient(0,LY.bayY0,0,LY.bayY0+h); g.addColorStop(0,'#ffd75e'); g.addColorStop(1,'#f2b632'); c.fillStyle=g; rr(c,bx,LY.bayY0,w,h,12); c.fill();
+    c.strokeStyle='rgba(255,255,255,.6)'; c.lineWidth=1.5; c.setLineDash([5,4]); rr(c,bx+5,LY.bayY0+5,w-10,h-18,8); c.stroke(); c.setLineDash([]); }
   // the ring, the two big queues coming in from off the top, and the way out down to the bays
   { const T=LY.T, L=LY.loop, cx=LY.cx;
     const ring=()=>{ c.beginPath(); L.pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1])); c.closePath(); };
     const feed=f=>{ c.beginPath(); f.pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1])); };
-    const exit=()=>{ c.beginPath(); c.moveTo(cx,L.y1); c.lineTo(cx,LY.qBot+4); };
+    const exit=()=>{ c.beginPath(); c.moveTo(LY.exitPt.x,LY.exitPt.y); c.lineTo(LY.exitPt.x,LY.qBot+4); };
     const plaza=(g)=>{ rr(c,LY.x0-g,LY.qBot-2-g,LY.x1-LY.x0+g*2,LY.bayY0-LY.qBot+10+g*2,10+g); };
     const all=(w,col,dy=0)=>{ c.save(); c.translate(0,dy); c.strokeStyle=col; c.lineWidth=w; c.lineJoin='round'; c.lineCap='butt';
       ring(); c.stroke(); for(const f of LY.feed){ feed(f); c.stroke(); } c.lineWidth=Math.min(w,T*0.75+(w-T)); exit(); c.stroke();
       c.fillStyle=col; plaza((w-T)/2); c.fill(); c.restore(); };
+    ring(); c.fillStyle='#8fcf7c'; c.fill();
     all(T+10,'#c7b79a',3); all(T+10,'#fbf6ec'); all(T,'#e9dcc4');
     c.save(); ring(); c.strokeStyle='rgba(190,170,130,.35)'; c.lineWidth=1.2; c.setLineDash([3,7]); c.stroke(); c.restore();
-    // a flower bed in the middle of the ring
-    const hx0=L.x0+T*0.7, hx1=L.x1-T*0.7, hy0=L.y0+T*0.7, hy1=L.y1-T*0.7;
-    if(hx1-hx0>20&&hy1-hy0>14){ c.fillStyle='#8fcf7c'; rr(c,hx0,hy0,hx1-hx0,hy1-hy0,Math.min(L.rr-T*0.7,(hy1-hy0)/2)); c.fill();
-      const fr=mulberry32(5); for(let i=0;i<(hx1-hx0)*(hy1-hy0)/140;i++){ const x=hx0+8+fr()*(hx1-hx0-16), y=hy0+6+fr()*(hy1-hy0-12);
-        c.fillStyle=['#fff','#ffd84d','#ff9fb8','#c7a6ff'][Math.floor(fr()*4)]; c.beginPath(); c.arc(x,y,1.8,0,Math.PI*2); c.fill(); } }
+    // flowers in the middle of the ring
+    { const fr=mulberry32(5); c.save(); ring(); c.clip(); c.lineWidth=T+12; c.strokeStyle='rgba(0,0,0,0)';
+      for(let i=0;i<(L.x1-L.x0)*(L.y1-L.y0)/150;i++){ const x=L.x0+fr()*(L.x1-L.x0), y=L.y0+fr()*(L.y1-L.y0);
+        c.fillStyle=['#fff','#ffd84d','#ff9fb8','#c7a6ff'][Math.floor(fr()*4)]; c.beginPath(); c.arc(x,y,1.8,0,Math.PI*2); c.fill(); }
+      c.restore(); ring(); c.strokeStyle='#e9dcc4'; c.lineWidth=T; c.stroke(); }
     used.push([0,0,W,LY.bayY0]); }
   used.push([0,0,W,LY.top]); used.push([0,LY.bottom,W,H-LY.bottom]);
   // trees and flowers wherever there's grass
@@ -943,6 +1002,11 @@ function draw(){
   for(let j=0;j<G.baysOpen;j++) if(!G.bays[j]){ const p=bayPos(j);
     const rad=Math.min(LY.bw*0.26,15); ctx.fillStyle='#4c9cf5'; rr(ctx,p.x-rad,p.y-rad,rad*2,rad*2,rad*0.4); ctx.fill();
     ctx.fillStyle='#fff'; ctx.font=`700 ${Math.round(rad*1.45)}px ${FONT}`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('P',p.x,p.y+1); }
+  if(!G.bays[VIP]){ const p=bayPos(VIP), fs=Math.round(clamp(LY.bw*0.3,11,16));
+    ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(-Math.PI/2); ctx.font=`700 ${fs}px ${FONT}`; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillStyle=G.vipPick?`rgba(255,255,255,${0.7+0.3*Math.sin(G.time*8)})`:'#a86f12'; ctx.fillText('VIP',0,1); ctx.restore();
+    if(G.boost.vip>0) badge(p.x+LY.bw*0.36, LY.bayY0+4, G.boost.vip); }
+  if(G.baysOpen<MAX_BAYS&&G.boost.bay>0){ const p=bayPos(G.baysOpen); badge(p.x+LY.bw*0.36, LY.bayY0+4, G.boost.bay); }
   // the two big queues: you only see the front of each, the rest is still on its way
   const pr=LY.pr, A=ABREAST, rs=LY.rankSp;
   G.lanes.forEach((lane,k)=>{ const f=LY.feed[k], fit=Math.floor(f.len/rs)*A, n=Math.min(fit,lane.length), a=G.laneAnim[k];
@@ -958,6 +1022,12 @@ function draw(){
   for(const b of G.buses.filter(b=>b.state==='lot').sort((a,b)=>a.y-b.y)) drawBus(b);
   for(const b of G.buses) if(b.state==='parked') drawBus(b);
   for(const b of G.buses) if(b.state==='driving'||b.state==='leaving') drawBus(b);
+  // seats still to fill, under each bus in a bay
+  for(const b of activeBays()){ if(b.state!=='parked') continue; const p=bayPos(b.bay), left=b.cap-b.filled, fs=Math.round(clamp(LY.bw*0.27,11,15));
+    ctx.font=`700 ${fs}px ${FONT}`; const w=Math.max(fs*1.9, ctx.measureText(String(left)).width+fs*0.9), y=LY.bayY1-2;
+    ctx.fillStyle='#fff'; rr(ctx,p.x-w/2-2,y-fs*0.75-2,w+4,fs*1.5+4,fs*0.75+2); ctx.fill();
+    ctx.fillStyle=COLORS[b.color]; rr(ctx,p.x-w/2,y-fs*0.75,w,fs*1.5,fs*0.75); ctx.fill();
+    ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.lineWidth=3; ctx.strokeStyle=DEEP[b.color]; ctx.lineJoin='round'; ctx.strokeText(String(left),p.x,y+1); ctx.fillStyle='#fff'; ctx.fillText(String(left),p.x,y+1); }
   // buddies hopping on
   for(const f of G.flyers){ const t=clamp(f.t,0,1), sp=seatPos(f.bus,f.seat), m=LY.mouth; let x,y,sq=0;
     if(t<0.35){ const k=t/0.35; x=lerp(f.x0,m.x,k); y=lerp(f.y0,m.y,k); }
@@ -1003,13 +1073,17 @@ function showWin(){
 }
 function showStuck(){
   if(G.mode!=='stuck') return;
-  const canBay=G.boost.bay>0&&G.baysOpen<MAX_BAYS, canCall=G.boost.call>0;
+  const canBay=G.boost.bay>0&&G.baysOpen<MAX_BAYS, canCall=G.boost.call>0, canVip=G.boost.vip>0&&!G.bays[VIP], canShuf=G.boost.shuffle>0;
   showOverlay(`<div class="big">🚦</div><h2>Gridlock!</h2><p>Every bay is full and nobody on the pavement can get on.</p>
     <div class="btns">
       ${canBay?'<button id="oBay">🅿️ Open an extra bay</button>':''}
+      ${canVip?'<button class="alt" id="oVip">👑 Fly a bus to the VIP bay</button>':''}
       ${canCall?'<button class="alt" id="oCall">📣 Call buddies</button>':''}
+      ${canShuf?'<button class="alt" id="oShuf">🔀 Shuffle the buses</button>':''}
       <button class="plain" id="oRetry">↺ Try again</button></div>`);
   if(canBay) $('oBay').onclick=extraBay;
+  if(canVip) $('oVip').onclick=()=>{ resume(); pickVip(); };
+  if(canShuf) $('oShuf').onclick=()=>{ shuffleBuses(); };
   if(canCall) $('oCall').onclick=()=>{ if(!callBuddies()) toast('That won\u2019t help right now'); };
   $('oRetry').onclick=()=>{ sfx.tap(); startLevel(G.L); };
 }
@@ -1049,7 +1123,12 @@ cv.addEventListener('pointerdown', e=>{
   const x=e.clientX, y=e.clientY, cs=LY.cs;
   if(x>=LY.lotX0-cs*0.3&&x<LY.lotX1+cs*0.3&&y>=LY.lotY0-cs*0.3&&y<LY.lotY1+cs*0.5){
     const b=busAtPoint(x, y+busHeight()*0.5);
-    G.ripples.push({x,y,t:0}); if(b) tapBus(b); return;
+    G.ripples.push({x,y,t:0}); if(b){ if(G.vipPick) sendVip(b); else tapBus(b); } return;
+  }
+  if(y>=LY.bayY0&&y<=LY.bayY1){   // tap the VIP bay or a + bay
+    const k=Math.floor((x-LY.x0)/LY.bw);
+    if(k===0){ if(!G.bays[VIP]) pickVip(); return; }
+    if(k-1>=G.baysOpen&&k-1<MAX_BAYS){ extraBay(); return; }
   }
   if(y<LY.bayY0){ G.hold=true; }
 });
@@ -1062,8 +1141,8 @@ $('btnReset').onclick=()=>{ unlockAudio(); sfx.tap(); confirmReset(); };
 $('btnSound').onclick=()=>{ store.sound=!store.sound; syncButtons(); sfx.tap(); toast(store.sound?'Sounds on':'Sounds off'); };
 $('btnMusic').onclick=()=>{ store.music=!store.music; syncButtons(); if(store.music){ unlockAudio(); music.start(); } else music.stop(); toast(store.music?'Music on':'Music off'); };
 $('btnCall').onclick=()=>{ audio(); if(G.mode==='play') callBuddies(); };
-$('btnBay').onclick=()=>{ audio(); if(G.mode==='play') extraBay(); };
-$('btnFast').onclick=()=>{ audio(); G.fast=!G.fast; syncButtons(); };
+$('btnShuffle').onclick=()=>{ audio(); if(G.mode==='play') shuffleBuses(); };
+$('btnVip').onclick=()=>{ audio(); if(G.mode==='play') pickVip(); };
 $('btnPlay').onclick=()=>{ unlockAudio(); sfx.tap(); music.start(); music.unduck(); $('title').classList.add('hidden');
   const L=store.level; if(!G||G.L!==L||G.mode==='won'||G.mode==='stuck') startLevel(L); else if(G.mode==='paused') G.mode='play';
   if(L===1 && !ls.get('bb.seenHelp')){ ls.set('bb.seenHelp','1'); showHelp(); } };
