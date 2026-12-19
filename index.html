@@ -125,7 +125,7 @@ const DIRS = [[0,-1],[1,0],[0,1],[-1,0]];           // up, right, down, left
 const DIR_ANG = [-Math.PI/2, 0, Math.PI/2, Math.PI];
 const COLORS = ['#f2453d','#3fa7ff','#3ccf7a','#ffc93c','#a46bff','#ff8c42','#ff7ad9','#a0704f'];
 const MAX_BAYS = 7;
-const LOOP_MIN = +(new URLSearchParams(location.search).get('loopmin')||7);
+const LOOP_MIN = +(new URLSearchParams(location.search).get('loopmin')||20);
 
 function hexToRgb(h){ const n=parseInt(h.slice(1),16); return [n>>16&255,n>>8&255,n&255]; }
 function shade(h,f){ const [r,g,b]=hexToRgb(h); const t=f<0?0:255, p=Math.abs(f);
@@ -194,7 +194,7 @@ const INST={
 };
 
 // ---------- the song: "Bus Buddies", F major, a little swing ----------
-const SONG={ bpm:100, swing:0.16,
+const SONG={ bpm:114, swing:0.1,
   chords:{ F:{b:53,n:[57,60,65]}, C:{b:48,n:[55,60,64]}, Dm:{b:50,n:[57,62,65]}, Bb:{b:46,n:[58,62,65]}, Gm:{b:55,n:[55,58,62]}, Am:{b:45,n:[57,60,64]} },
   A:['F','C','Dm','Bb','F','C','Bb','C'],
   B:['Bb','F','C','Dm','Bb','F','Gm','C'],
@@ -253,7 +253,7 @@ const music={ playing:false, step:0, next:0, timer:0, level:0.68, fresh:false,
     if(time) GR.music.gain.setTargetAtTime(this.level,t+time,0.5); },
   unduck(){ this.duck(1,0); },
 };
-const PENTA=[65,67,69,72,74,77,79,81,84];
+const PENTA=[65,67,69,72,74,77,79,81,84,86,89,91,93];
 function makeSfx(g){ const d=g.sfx, now=()=>g.ac.currentTime+0.005; return {
   tap(){ INST.marimba(g,d,now(),84,0.55,0.1); },
   vroom(){ const t=now(), e=env(g,t,0.12,0.02,0.4); route(g,e,d,0.05); const lp=filt(g,'lowpass',650,2,e); lp.frequency.exponentialRampToValueAtTime(1400,t+0.35);
@@ -287,9 +287,9 @@ function levelParams(L){
     nColors: L<=colorTable.length ? colorTable[L-1] : 8,
     target: Math.min(4+Math.round(L*1.15), 16),
     p3: Math.min(0.25+L*0.02, 0.5),
-    window: Math.min(2+Math.floor(L/2), 8),
+    window: Math.min(4+L, 22),
     bays: L<8 ? 5 : 4,
-    loopCap: Math.max(LOOP_MIN, 20-L),          // how many buddies fit on the pavement at once
+    loopCap: Math.max(LOOP_MIN, 52-2*L),        // how many buddies fit on the pavement at once
   };
 }
 function genLevel(L){
@@ -308,7 +308,7 @@ function genLevel(L){
       for(let x=hx+dx,y=hy+dy; x>=0&&y>=0&&x<cols&&y<rows; x+=dx,y+=dy) if(occ[y*cols+x]>=0){ ok=false; break; }
       if(!ok) continue;
       for(const [x,y] of cells) occ[y*cols+x]=placed.length;
-      placed.push({hx,hy,dir,len,cap:len===3?6:4});
+      placed.push({hx,hy,dir,len,cap:len===3?16:10});
     }
     if(placed.length < Math.min(P.target, 4)) continue;
     const order=placed.slice().reverse();              // a removal order that always works
@@ -338,6 +338,9 @@ function startLevel(L){
     mode:'play', stuckT:0, time:0 };
   $('levelLabel').textContent='Level '+L; $('titleLvl').textContent='Level '+L;
   hideOverlay(); layout(); syncButtons(); syncProgress(); music.unduck();
+  // the crowd is already out on the pavement, the front of it just reaching the bus stops
+  { const K=G.slots.length, h=Math.floor(LY.loop.sBottom/LY.sp)-1, n=Math.min(G.loopCap,K,G.queue.length);
+    for(let k=0;k<n;k++) G.slots[((h-k)%K+K)%K]=G.queue.shift(); }
   sfx.vroom();
 }
 
@@ -360,10 +363,10 @@ function layout(){
   const loopY0=top+6, loopY1=bayY0-Math.max(10,cs*0.3);
   const rr=Math.min((loopY1-loopY0)/2, bw*0.5);
   const loop=buildLoop(x0, loopY0, x1, loopY1, rr);
-  const spacing=Math.max(18, Math.min(30, cs*0.5));
+  const pw=Math.max(18, Math.min(30, cs*0.5)), spacing=Math.max(11, cs*0.3);
   const K=Math.max(8, Math.floor(loop.P/spacing));
   const bayScale=Math.min(bayH*0.9/(3*cs*0.92), bw*0.86/(cs*0.74));
-  LY={dpr,W,H,top,bottom,cs,lotX0,lotY0,lotX1:lotX0+lotW,lotY1,roadY,x0,x1,bw,bayY0,bayY1,bayH,loopY0,loopY1,rr,loop,K,sp:loop.P/K,bayScale,
+  LY={pw,dpr,W,H,top,bottom,cs,lotX0,lotY0,lotX1:lotX0+lotW,lotY1,roadY,x0,x1,bw,bayY0,bayY1,bayH,loopY0,loopY1,rr,loop,K,sp:loop.P/K,bayScale,
       sideL:lotX0-cs*0.5, sideR:lotX0+lotW+cs*0.5, rw:cs*0.78};
   const old=G.slots; G.slots=new Array(K).fill(-1);
   if(old){ const ps=old.filter(c=>c>=0); for(let i=0;i<Math.min(ps.length,K);i++) G.slots[i]=ps[i];
@@ -424,7 +427,7 @@ function tapBus(b){
   else if(b.dir===3){ P.push([LY.sideL, b.y]); P.push([LY.sideL, LY.roadY]); }
   else { const yb=LY.lotY1+cs*0.32, sx=side(b.x); P.push([b.x, yb]); P.push([sx, yb]); P.push([sx, LY.roadY]); }
   P.push([bp.x, LY.roadY]); P.push([bp.x, bp.y]);
-  b.path=makePath(P); b.ps=0; b.speed=cs*10;
+  b.path=makePath(P); b.ps=0; b.speed=cs*14;
   for(let i=0;i<5;i++) G.parts.push({x:b.x-Math.cos(b.ang)*b.len*cs*0.45, y:b.y-Math.sin(b.ang)*b.len*cs*0.45, vx:(Math.random()-.5)*40, vy:(Math.random()-.5)*40, g:0, r:0, vr:0, t:0, life:0.5, color:'rgba(255,255,255,.8)', size:4+Math.random()*4, kind:'puff'});
 }
 function makePath(P){ const S=[0]; for(let i=1;i<P.length;i++) S.push(S[i-1]+Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1])); return {P,S,len:S[S.length-1]}; }
@@ -436,25 +439,25 @@ function pathAt(path,s){
 function departBus(b){
   G.bays[b.bay]=null; b.state='leaving'; sfx.horn(); buzz([15,40,15]);
   const cs=LY.cs, bp=bayPos(b.bay);
-  b.path=makePath([[b.x,b.y],[bp.x, LY.roadY],[LY.W+cs*3, LY.roadY]]); b.ps=0; b.speed=cs*11;
+  b.path=makePath([[b.x,b.y],[bp.x, LY.roadY],[LY.W+cs*3, LY.roadY]]); b.ps=0; b.speed=cs*15;
   G.delivered+=b.cap; syncProgress();
   burst(b.x,b.y,COLORS[b.color],16);
-  floatText(b.x, LY.bayY0-4, ['Toot toot!','Full!','Off we go!','Beep beep!'][b.id%4], b.color);
+  floatText(b.x, LY.bayY0-4, ['Toot toot!','Full!','Off we go!','Beep beep!'][b.id%4]+'  +'+b.cap, b.color);
 }
 
 // ---------- the buddies' loop ----------
 function seatLocal(b,k){
   const cs=LY.cs, Lp=b.len*cs*0.92, Wp=cs*0.74, n=b.cap/2;
-  const usable=Lp-Wp*0.95, col=k>>1, row=k&1;
-  return {lx:-Lp/2+Wp*0.32+usable*(col+0.5)/n, ly:(row?1:-1)*Wp*0.17};
+  const usable=Lp-Wp*0.85, col=k>>1, row=k&1;
+  return {lx:-Lp/2+Wp*0.22+usable*(col+0.5)/n, ly:(row?1:-1)*Wp*0.17};
 }
 function seatPos(b,k){
   const {lx,ly}=seatLocal(b,k), s=b.scale, c=Math.cos(b.ang), sn=Math.sin(b.ang);
-  return {x:b.x+(lx*c-ly*sn)*s, y:b.y+(lx*sn+ly*c)*s};
+  return {x:b.x+(lx*c-ly*sn)*s, y:b.y+(lx*sn+ly*c)*s-busHeight()*s};
 }
 function onLoop(){ let n=0; for(const c of G.slots) if(c>=0) n++; return n; }
 function stepLoop(dt){
-  const speed=LY.cs*(G.fast||G.hold?3.2:1.25), d=speed*dt, sp=LY.sp, P=LY.loop.P, prevOff=G.offset;
+  const speed=LY.cs*(G.fast||G.hold?4.6:2.3), d=speed*dt, sp=LY.sp, P=LY.loop.P, prevOff=G.offset;
   G.offset=(G.offset+d)%P;
   const crossed=(p,prev)=>((p-prev)%P+P)%P<d;
   const spots=[]; for(let j=0;j<G.baysOpen;j++){ const b=G.bays[j]; if(b&&b.state==='parked'&&b.reserved<b.cap) spots.push([baySpot(j),b]); }
@@ -496,8 +499,8 @@ function update(dt){
     }
   }
   for(let i=G.flyers.length-1;i>=0;i--){
-    const f=G.flyers[i]; f.t+=dt/0.34;
-    if(f.t>=1){ G.flyers.splice(i,1); f.bus.filled++; f.bus.pulse=1; sfx.pop(f.bus.filled); if(f.bus.filled>=f.bus.cap) departBus(f.bus); }
+    const f=G.flyers[i]; f.t+=dt/0.24;
+    if(f.t>=1){ G.flyers.splice(i,1); f.bus.filled++; f.bus.pulse=1; sfx.pop(1+Math.round((f.bus.filled-1)/Math.max(1,f.bus.cap-1)*12)); if(f.bus.filled>=f.bus.cap) departBus(f.bus); }
   }
   for(let i=G.parts.length-1;i>=0;i--){ const p=G.parts[i]; p.t+=dt; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=p.g*dt; p.r+=p.vr*dt; if(p.t>p.life) G.parts.splice(i,1); }
   for(let i=G.texts.length-1;i>=0;i--){ const t=G.texts[i]; t.t+=dt; if(t.t>1.2) G.texts.splice(i,1); }
@@ -567,6 +570,8 @@ function star(c,x,y,r){ c.beginPath(); for(let i=0;i<10;i++){ const a=-Math.PI/2
 // a buddy: a round little blob with big eyes
 function drawBuddy(c,x,y,r,ci,o={}){
   const t=G?G.time:0, seed=o.seed||0;
+  if(r<4.5){ c.fillStyle=DARK[ci]; c.beginPath(); c.arc(x,y+r*0.12,r,0,Math.PI*2); c.fill(); c.fillStyle=COLORS[ci]; c.beginPath(); c.arc(x,y,r*0.9,0,Math.PI*2); c.fill();
+    c.fillStyle='#2b2340'; c.fillRect(x-r*0.45,y-r*0.3,Math.max(1,r*0.3),Math.max(1,r*0.35)); c.fillRect(x+r*0.15,y-r*0.3,Math.max(1,r*0.3),Math.max(1,r*0.35)); return; }
   c.save(); c.translate(x,y);
   if(!o.noShadow){ c.fillStyle='rgba(30,40,20,.2)'; c.beginPath(); c.ellipse(0,r*0.92,r*0.8,r*0.26,0,0,Math.PI*2); c.fill(); }
   c.translate(0,-(o.hop||0)); c.rotate(o.waddle||0);
@@ -589,58 +594,70 @@ function drawBuddy(c,x,y,r,ci,o={}){
   c.restore();
 }
 
+// a chunky toy bus with real height: stacked slices for its sides (a band of windows all round), then the roof
+const MID = COLORS.map(c=>shade(c,-0.16));
+function busHeight(){ return LY.cs*0.74*0.6; }
 function drawBus(b){
   const cs=LY.cs, Lp=b.len*cs*0.92, Wp=cs*0.74, ci=b.color;
   let x=b.x, y=b.y;
   if(b.shake>0){ x+=Math.sin(b.shake*60)*cs*0.06*(b.shake/0.35); }
   if(b.bump){ const k=Math.sin(Math.PI*b.bump.t/b.bump.dur)*b.bump.dist, [dx,dy]=DIRS[b.dir]; x+=dx*k; y+=dy*k; }
-  let s=b.scale*(1+0.07*Math.sin(b.pulse*Math.PI));
-  let drop=0;
+  const pulse=Math.sin(b.pulse*Math.PI);
+  let s=b.scale*(1+0.05*pulse), drop=0;
   if(b.state==='lot' && b.intro<1){ if(b.intro<0) return; s*=easeOutBack(b.intro); drop=(1-clamp(b.intro*1.6,0,1))*cs*0.8; }
-  const lift=(b.state==='driving'||b.state==='leaving')?2:0;
-  ctx.save(); ctx.translate(x,y-drop);
-  // shadow in screen space
-  ctx.save(); ctx.translate(2+lift, 5+lift+drop*0.6); ctx.rotate(b.ang); ctx.scale(s,s);
-  ctx.fillStyle='rgba(25,20,45,.28)'; rr(ctx,-Lp/2,-Wp/2,Lp,Wp,Wp*0.32); ctx.fill(); ctx.restore();
-  // the side of the bus (gives it some height)
-  ctx.save(); ctx.translate(0,3*s); ctx.rotate(b.ang); ctx.scale(s,s);
-  ctx.fillStyle=DEEP[ci]; rr(ctx,-Lp/2,-Wp/2,Lp,Wp,Wp*0.3); ctx.fill(); ctx.restore();
-  ctx.rotate(b.ang); ctx.scale(s,s);
-  // wheels peeking out
-  ctx.fillStyle='#2b2340';
-  for(const wx of [-Lp/2+Wp*0.42, Lp/2-Wp*0.5]) for(const sy of [-1,1]){ rr(ctx,wx-Wp*0.17, sy*Wp*0.5-Wp*0.08, Wp*0.34, Wp*0.16, Wp*0.06); ctx.fill(); }
-  // body
-  const g=ctx.createLinearGradient(0,-Wp/2,0,Wp/2); g.addColorStop(0,LIGHT[ci]); g.addColorStop(0.35,COLORS[ci]); g.addColorStop(1,DARK[ci]);
+  const moving=b.state==='driving'||b.state==='leaving';
+  const H=busHeight()*s*(1+0.12*pulse), base=y-drop;
+  const slab=(yo,fill,inset=0)=>{ ctx.save(); ctx.translate(x,base-yo); ctx.rotate(b.ang); ctx.scale(s,s); ctx.fillStyle=fill;
+    rr(ctx,-Lp/2+inset,-Wp/2+inset,Lp-2*inset,Wp-2*inset,Wp*0.3-inset); ctx.fill(); ctx.restore(); };
+  // shadow on the ground
+  ctx.save(); ctx.translate(x+H*0.35+(moving?2:0), base+3+drop*0.6); ctx.rotate(b.ang); ctx.scale(s,s);
+  ctx.fillStyle='rgba(25,20,45,.26)'; rr(ctx,-Lp/2-2,-Wp/2-1,Lp+4,Wp+3,Wp*0.34); ctx.fill(); ctx.restore();
+  // wheels
+  ctx.save(); ctx.translate(x,base-H*0.05); ctx.rotate(b.ang); ctx.scale(s,s); ctx.fillStyle='#231d35';
+  for(const wx of [-Lp/2+Wp*0.42, Lp/2-Wp*0.5]) for(const sy of [-1,1]){ rr(ctx,wx-Wp*0.19, sy*Wp*0.5-Wp*0.1, Wp*0.38, Wp*0.2, Wp*0.08); ctx.fill(); }
+  ctx.restore();
+  // sides: dark skirt, body, a band of windows, body again
+  const N=Math.max(5,Math.ceil(H/1.2));
+  for(let i=0;i<N;i++){ const z=i/N;
+    slab(z*H, z<0.14?DEEP[ci] : z<0.36?DARK[ci] : z<0.4?'#fff4d6' : z<0.8?'#2e3858' : MID[ci]); }
+  // window glints on the band
+  ctx.save(); ctx.translate(x,base-H*0.62); ctx.rotate(b.ang); ctx.scale(s,s);
+  ctx.strokeStyle='rgba(170,225,255,.35)'; ctx.lineWidth=Wp*0.05;
+  for(let k=0;k<b.len*3;k++){ const gx=-Lp/2+Wp*0.35+k*(Lp-Wp*0.7)/(b.len*3-1); ctx.beginPath(); ctx.moveTo(gx,-Wp*0.52); ctx.lineTo(gx,Wp*0.52); ctx.stroke(); }
+  ctx.restore();
+  // the roof
+  ctx.save(); ctx.translate(x,base-H); ctx.rotate(b.ang); ctx.scale(s,s);
+  const g=ctx.createLinearGradient(0,-Wp/2,0,Wp/2); g.addColorStop(0,LIGHT[ci]); g.addColorStop(0.4,COLORS[ci]); g.addColorStop(1,MID[ci]);
   ctx.fillStyle=g; rr(ctx,-Lp/2,-Wp/2,Lp,Wp,Wp*0.3); ctx.fill();
-  ctx.strokeStyle=DEEP[ci]; ctx.lineWidth=1.5/s; ctx.stroke();
-  // glass all round, roof on top
-  ctx.fillStyle='#34405f'; rr(ctx,-Lp/2+Wp*0.1,-Wp/2+Wp*0.1,Lp-Wp*0.2,Wp*0.8,Wp*0.22); ctx.fill();
-  ctx.fillStyle='rgba(170,225,255,.55)';
-  for(let k=0;k<b.len*2;k++){ const gx=-Lp/2+Wp*0.3+k*(Lp-Wp*0.6)/(b.len*2); ctx.beginPath(); ctx.moveTo(gx,-Wp*0.4); ctx.lineTo(gx+Wp*0.12,-Wp*0.4); ctx.lineTo(gx+Wp*0.04,-Wp*0.3); ctx.lineTo(gx-Wp*0.08,-Wp*0.3); ctx.fill(); }
-  // windscreen
-  const wg=ctx.createLinearGradient(Lp/2-Wp*0.4,0,Lp/2-Wp*0.1,0); wg.addColorStop(0,'#7fd0ff'); wg.addColorStop(1,'#d8f3ff');
-  ctx.fillStyle=wg; rr(ctx,Lp/2-Wp*0.42,-Wp*0.36,Wp*0.3,Wp*0.72,Wp*0.12); ctx.fill();
-  // roof
-  const rg=ctx.createLinearGradient(0,-Wp*0.3,0,Wp*0.3); rg.addColorStop(0,PALE[ci]); rg.addColorStop(1,LIGHT[ci]);
-  ctx.fillStyle=rg; rr(ctx,-Lp/2+Wp*0.16,-Wp*0.3,Lp-Wp*0.66,Wp*0.6,Wp*0.16); ctx.fill();
-  ctx.fillStyle='rgba(255,255,255,.45)'; rr(ctx,-Lp/2+Wp*0.26,-Wp*0.27,Lp-Wp*0.9,Wp*0.07,Wp*0.04); ctx.fill();
-  // lights
-  ctx.fillStyle='#fff3a6'; ctx.beginPath(); ctx.arc(Lp/2-Wp*0.06,-Wp*0.33,Wp*0.075,0,Math.PI*2); ctx.arc(Lp/2-Wp*0.06,Wp*0.33,Wp*0.075,0,Math.PI*2); ctx.fill();
-  ctx.fillStyle='#ff4d4d'; rr(ctx,-Lp/2+Wp*0.01,-Wp*0.38,Wp*0.06,Wp*0.14,2); ctx.fill(); rr(ctx,-Lp/2+Wp*0.01,Wp*0.24,Wp*0.06,Wp*0.14,2); ctx.fill();
-  // seats and the buddies sitting in them
-  const n=b.cap/2, usable=Lp-Wp*0.95, sr=Math.min(Wp*0.15, usable/n*0.34);
+  ctx.strokeStyle=DEEP[ci]; ctx.lineWidth=1.2/s; ctx.stroke();
+  // windscreen at the front and lights
+  const wg=ctx.createLinearGradient(Lp/2-Wp*0.4,0,Lp/2-Wp*0.05,0); wg.addColorStop(0,'#7fd0ff'); wg.addColorStop(1,'#e0f6ff');
+  ctx.fillStyle=wg; rr(ctx,Lp/2-Wp*0.36,-Wp*0.36,Wp*0.27,Wp*0.72,Wp*0.12); ctx.fill();
+  ctx.fillStyle='#fff3a6'; ctx.beginPath(); ctx.arc(Lp/2-Wp*0.03,-Wp*0.36,Wp*0.07,0,Math.PI*2); ctx.arc(Lp/2-Wp*0.03,Wp*0.36,Wp*0.07,0,Math.PI*2); ctx.fill();
+  // an open top full of seats: buddies sit in them as they board
+  ctx.fillStyle=MID[ci]; rr(ctx,-Lp/2+Wp*0.12,-Wp*0.36,Lp-Wp*0.56,Wp*0.72,Wp*0.18); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.4)'; rr(ctx,-Lp/2+Wp*0.2,-Wp*0.45,Lp-Wp*0.75,Wp*0.06,Wp*0.03); ctx.fill();
+  const n=b.cap/2, usable=Lp-Wp*0.85, sr=Math.min(Wp*0.15, usable/n*0.42);
   for(let k=0;k<b.cap;k++){
     const {lx,ly}=seatLocal(b,k);
-    if(k<b.filled){ ctx.save(); ctx.translate(lx,ly); ctx.rotate(-b.ang); drawBuddy(ctx,0,0,sr*1.3,ci,{noShadow:true,seed:b.id*7+k}); ctx.restore(); }
-    else { ctx.fillStyle=DARK[ci]; ctx.globalAlpha=0.35; ctx.beginPath(); ctx.arc(lx,ly,sr,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1; }
+    if(k<b.filled){ ctx.save(); ctx.translate(lx,ly); ctx.rotate(-b.ang); drawBuddy(ctx,0,0,sr*1.25,ci,{noShadow:true,seed:b.id*7+k,tiny:true}); ctx.restore(); }
+    else { ctx.fillStyle=DEEP[ci]; ctx.globalAlpha=0.3; ctx.beginPath(); ctx.arc(lx,ly,sr*0.8,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1; }
   }
   if(b.state==='lot'){ // which way it'll go
-    ctx.fillStyle='rgba(255,255,255,.95)'; ctx.strokeStyle=DEEP[ci]; ctx.lineWidth=1/s;
-    const ax=Lp/2-Wp*0.62, h=Wp*0.17;
+    ctx.fillStyle='rgba(255,255,255,.97)'; ctx.strokeStyle=DEEP[ci]; ctx.lineWidth=1.2/s;
+    const ax=Lp/2-Wp*0.62, h=Wp*0.2;
     ctx.beginPath(); ctx.moveTo(ax+h*1.1,0); ctx.lineTo(ax-h*0.4,-h*1.15); ctx.lineTo(ax-h*0.4,-h*0.45); ctx.lineTo(ax-h*1.5,-h*0.45); ctx.lineTo(ax-h*1.5,h*0.45); ctx.lineTo(ax-h*0.4,h*0.45); ctx.lineTo(ax-h*0.4,h*1.15); ctx.closePath(); ctx.fill(); ctx.stroke();
   }
   if(b.flash>0){ ctx.fillStyle=`rgba(255,80,80,${b.flash*0.7})`; rr(ctx,-Lp/2,-Wp/2,Lp,Wp,Wp*0.3); ctx.fill(); }
   ctx.restore();
+  // counter: seats still to fill
+  if(b.state!=='leaving'){
+    const left=b.cap-b.filled, fs=Math.round(cs*0.3*s*(1+0.25*pulse)), off=b.state==='lot'?Lp/2-Wp*0.5:Lp*0.08, cx=x-Math.cos(b.ang)*off*s, cy=base-H-Math.sin(b.ang)*off*s;
+    ctx.font=`700 ${fs}px ${FONT}`; ctx.textAlign='center'; ctx.textBaseline='middle';
+    const w=Math.max(fs*1.2, ctx.measureText(String(left)).width+fs*0.6);
+    ctx.fillStyle='rgba(255,255,255,.95)'; rr(ctx,cx-w/2,cy-fs*0.62,w,fs*1.24,fs*0.62); ctx.fill();
+    ctx.fillStyle=DEEP[ci]; ctx.fillText(String(left),cx,cy+fs*0.05);
+  }
 }
 
 // ---------- the still parts of the scene, drawn once per layout ----------
@@ -689,11 +706,11 @@ function renderStatic(){
   // the pavement the buddies walk round
   const L=LY.loop, path=()=>{ c.beginPath(); L.pts.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1])); c.closePath(); };
   c.lineJoin='round';
-  path(); c.strokeStyle='#d8c7a6'; c.lineWidth=LY.sp*1.3+6; c.save(); c.translate(0,3); c.stroke(); c.restore();
-  path(); c.strokeStyle='#f6ecd8'; c.lineWidth=LY.sp*1.3+6; c.stroke();
-  path(); c.strokeStyle='#efe2c8'; c.lineWidth=LY.sp*1.3-4; c.stroke();
-  path(); c.strokeStyle='rgba(200,180,140,.45)'; c.lineWidth=1.5; c.setLineDash([LY.sp*0.3,LY.sp*0.7]); c.stroke(); c.setLineDash([]);
-  used.push([L.x0-LY.sp,L.y0-LY.sp,L.x1-L.x0+LY.sp*2,L.y1-L.y0+LY.sp*2]);
+  path(); c.strokeStyle='#d8c7a6'; c.lineWidth=LY.pw*1.3+6; c.save(); c.translate(0,3); c.stroke(); c.restore();
+  path(); c.strokeStyle='#f6ecd8'; c.lineWidth=LY.pw*1.3+6; c.stroke();
+  path(); c.strokeStyle='#efe2c8'; c.lineWidth=LY.pw*1.3-4; c.stroke();
+  path(); c.strokeStyle='rgba(200,180,140,.45)'; c.lineWidth=1.5; c.setLineDash([LY.pw*0.3,LY.pw*0.7]); c.stroke(); c.setLineDash([]);
+  used.push([L.x0-LY.pw,L.y0-LY.pw,L.x1-L.x0+LY.pw*2,L.y1-L.y0+LY.pw*2]);
   used.push([0,0,W,LY.top]); used.push([0,LY.bottom,W,H-LY.bottom]);
   // trees and flowers wherever there's grass
   const free=(x,y,rad)=>x-rad>0&&x+rad<W&&!used.some(([ux,uy,uw,uh])=>x+rad>ux&&x-rad<ux+uw&&y+rad>uy&&y-rad<uy+uh);
@@ -724,17 +741,17 @@ function draw(){
     ctx.fillStyle='#fff'; ctx.font=`700 ${Math.round(rad*1.45)}px ${FONT}`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('P',p.x,p.y+1); }
   // bus stop marks where buddies hop on
   for(let j=0;j<G.baysOpen;j++){ const b=G.bays[j]; const p=loopPos(baySpot(j)); const on=b&&b.state==='parked';
-    ctx.fillStyle=on?COLORS[b.color]:'#d9c8a6'; ctx.globalAlpha=on?0.4+0.15*Math.sin(G.time*5):0.5; ctx.beginPath(); ctx.arc(p.x,p.y,LY.sp*0.6,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1; }
+    ctx.fillStyle=on?COLORS[b.color]:'#d9c8a6'; ctx.globalAlpha=on?0.4+0.15*Math.sin(G.time*5):0.5; ctx.beginPath(); ctx.arc(p.x,p.y,LY.pw*0.6,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1; }
   // the gate and how full the pavement is
   const gp=loopPos(GATE_S), full=onLoop()>=G.loopCap;
-  ctx.fillStyle='#fff'; rr(ctx,gp.x-6,gp.y-LY.sp*0.8,12,LY.sp*1.6,5); ctx.fill();
+  ctx.fillStyle='#fff'; rr(ctx,gp.x-6,gp.y-LY.pw*0.8,12,LY.pw*1.6,5); ctx.fill();
   ctx.fillStyle=full?'#ff5a4a':'#3ccf7a'; ctx.beginPath(); ctx.arc(gp.x,gp.y,4.5,0,Math.PI*2); ctx.fill();
   // inside the loop: who's coming next
-  const ix0=L.x0+L.rr*0.55+LY.sp*0.9, ix1=L.x1-L.rr*0.55-LY.sp*0.9, iy0=L.y0+LY.sp*0.95, iy1=L.y1-LY.sp*0.95;
+  const ix0=L.x0+L.rr*0.55+LY.pw*0.9, ix1=L.x1-L.rr*0.55-LY.pw*0.9, iy0=L.y0+LY.pw*0.95, iy1=L.y1-LY.pw*0.95;
   if(iy1-iy0>26){
     ctx.fillStyle='rgba(60,90,40,.18)'; rr(ctx,ix0,iy0+3,ix1-ix0,iy1-iy0,16); ctx.fill();
     ctx.fillStyle='rgba(255,253,248,.9)'; rr(ctx,ix0,iy0,ix1-ix0,iy1-iy0,16); ctx.fill();
-    const r=clamp(Math.min(LY.sp*0.62,(iy1-iy0)*0.26),6,19), fs=Math.round(clamp(r*1.15,12,17));
+    const r=clamp(Math.min(LY.pw*0.62,(iy1-iy0)*0.26),6,19), fs=Math.round(clamp(r*1.15,12,17));
     const waiting=G.queue.length+onLoop();
     ctx.font=`700 ${fs}px ${FONT}`; ctx.textBaseline='middle'; ctx.textAlign='left'; ctx.fillStyle='#3a2f52';
     const ty=iy0+fs*0.95;
@@ -747,12 +764,12 @@ function draw(){
       drawBuddy(ctx,ix0+12+r+i*r*2.25, y, r, G.queue[i], {seed:i+G.queue.length, hop, look:-1}); }
   }
   // buddies on the pavement
-  const pr=LY.sp*0.4;
+  const pr=Math.min(LY.sp*0.5,LY.pw*0.42);
   for(let i=0;i<G.slots.length;i++){ const c=G.slots[i]; if(c<0) continue;
-    const s=G.offset+i*LY.sp, p=loopPos(s), ph=s*0.11;
+    const s=G.offset+i*LY.sp, p=loopPos(s), ph=s*0.16;
     drawBuddy(ctx,p.x,p.y,pr,c,{hop:Math.abs(Math.sin(ph))*pr*0.3, waddle:Math.sin(ph)*0.14, squish:Math.max(0,-Math.cos(ph*2))*0.5, seed:i}); }
   // buses: lot first, then parked, then the ones on the move on top
-  for(const b of G.buses) if(b.state==='lot') drawBus(b);
+  for(const b of G.buses.filter(b=>b.state==='lot').sort((a,b)=>a.y-b.y)) drawBus(b);
   for(const b of G.buses) if(b.state==='parked') drawBus(b);
   for(const b of G.buses) if(b.state==='driving'||b.state==='leaving') drawBus(b);
   // buddies hopping on
@@ -825,7 +842,7 @@ cv.addEventListener('pointerdown', e=>{
   if(G.mode!=='play') return;
   const x=e.clientX, y=e.clientY, cs=LY.cs;
   if(x>=LY.lotX0&&x<LY.lotX1&&y>=LY.lotY0&&y<LY.lotY1){
-    const b=busAt(Math.floor((x-LY.lotX0)/cs), Math.floor((y-LY.lotY0)/cs));
+    const b=busAt(Math.floor((x-LY.lotX0)/cs), Math.floor((y+busHeight()*0.5-LY.lotY0)/cs));
     G.ripples.push({x,y,t:0}); if(b) tapBus(b); return;
   }
   if(y<LY.bayY0){ G.hold=true; }
