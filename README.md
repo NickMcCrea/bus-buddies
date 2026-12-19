@@ -6,9 +6,9 @@ A cosy colour-matching bus puzzle. No ads, no tracking, no accounts: one HTML fi
 
 - **Tap a bus** in the car park to drive it out. It needs a clear road ahead (follow its arrow).
   It drives round to a free **bay**.
-- **Buddies** wait in long lines in the middle and step onto the pavement while there's room (the counter shows how full it is). They walk round, and when one passes a parked bus of their colour, they hop on. Cars seat 20, vans 40 and long buses 60; they leave once full.
+- **Buddies** come out of a tunnel into two side queues, which top up the moving ring while it has room (the counter shows how full it is). You only see who's in sight. They arrive in giant blocks of one colour, and when one passes a parked bus of their colour, they hop on (the fullest one first). Cars seat 20, vans 40 and long buses 60.
+  A full bus toots and drives off. A bus parked for a colour that isn't coming yet just waits, so dig out the right buses in the right order.
 - On the title screen, **Levels** lets you replay any level you've reached (with the stars you earned), and **Start over** goes back to Level 1 after asking.
-  A full bus toots and drives off.
 - Don't fill every bay with buses nobody on the pavement can board: that's **gridlock**.
 - **Hold the pavement** (or press *Speed up*) to hurry everyone along.
 
@@ -38,6 +38,6 @@ visit it works offline.
 - `FONT-LICENSE-OFL.txt`: Fredoka's licence (SIL Open Font License)
 
 Levels are generated from the level number. The car park is tiled with blocks of parallel vehicles
-in a shape (rectangle, oval, octagon, heart), then the generator plays it out: anything left boxed in
-is turned round or towed away, so the car park can always be cleared. The crowd's colour groups come
-in roughly the order the vehicles can get out.
+in a shape (rectangle, oval, octagon, heart), then the generator plays it out to plan the queue: often
+the next busload is for a vehicle buried under others, whose blockers have to wait in bays. It never
+needs more bays than there are (keeping one spare), so every level can be finished without helpers.
