@@ -48,6 +48,17 @@
     font-size:13px; display:flex; align-items:center; justify-content:center; padding:0 6px; border:2px solid #fff; box-shadow:0 2px 0 rgba(0,0,0,.15); }
   .boost:disabled { opacity:.5; filter:grayscale(.6); }
   .boost.on { background:linear-gradient(#fff3b0,#ffd95a); }
+  .boost .n.buy { background:linear-gradient(#7fdc6a,#3fb54a); font-size:18px; }
+  .coins { display:inline-flex; align-items:center; gap:6px; background:rgba(255,253,248,.92); color:var(--ink); font-weight:700; font-size:17px; padding:6px 14px; border-radius:999px; box-shadow:0 4px 0 rgba(40,60,30,.25); }
+  .shop { display:flex; flex-direction:column; gap:10px; margin-bottom:14px; text-align:left; }
+  .shop .row { display:flex; align-items:center; gap:10px; background:#f7f1e6; border-radius:16px; padding:8px 10px; }
+  .shop .row .i { font-size:28px; width:36px; text-align:center; }
+  .shop .row .t { flex:1; font-weight:700; color:var(--ink); font-size:16px; line-height:1.15; }
+  .shop .row .t small { display:block; font-weight:500; font-size:12.5px; color:#7a6f8c; }
+  .shop .row .have { font-weight:700; color:#7a6f8c; font-size:14px; min-width:28px; text-align:center; }
+  .card .shop button { font-size:15px; padding:8px 12px; border-radius:14px; white-space:nowrap; }
+  .card button:disabled { opacity:.45; filter:grayscale(.6); box-shadow:none; }
+  .reward { font-weight:700; font-size:20px; color:#b87400; margin:-6px 0 14px; }
   @media (max-width:400px) { .boost { min-width:84px; font-size:12.5px; padding:6px 8px 7px; } .round { width:38px; height:38px; } #levelBox { min-width:104px; } }
   #overlay { position:fixed; inset:0; z-index:8; display:flex; align-items:center; justify-content:center; background:rgba(45,35,80,.32);
     -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px); animation:fade .25s; }
@@ -86,6 +97,7 @@
   #title .lvl { font-size:15px; color:#4b6a3f; }
   #title .more { display:flex; gap:10px; margin-top:8px; }
   #title .more button { background:rgba(255,253,248,.92); color:var(--ink); font-weight:700; font-size:16px; padding:9px 18px; border-radius:16px; box-shadow:0 4px 0 rgba(40,60,30,.25); }
+  @media (max-width:400px) { #title .more button { padding:8px 11px; font-size:14.5px; white-space:nowrap; } }
   #title .more button.quiet { background:rgba(255,253,248,.55); color:#5d5372; }
   .levels { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; max-height:min(52vh,420px); overflow-y:auto; padding:4px 2px 10px; margin:6px 0 14px; -webkit-overflow-scrolling:touch; }
   .levels button.tile { padding:8px 0 6px; border-radius:16px; font-size:21px; background:linear-gradient(#7cbcff,#4c9cf5); box-shadow:0 4px 0 var(--blue-d); display:flex; flex-direction:column; align-items:center; gap:1px; }
@@ -121,7 +133,8 @@
   <div class="sub">Get every buddy home 💛</div>
   <button class="play" id="btnPlay">Play</button>
   <div class="lvl" id="titleLvl">Level 1</div>
-  <div class="more"><button id="btnLevels">🗺️ Levels</button><button class="quiet" id="btnReset">↺ Start over</button></div>
+  <div class="coins" id="titleCoins">🪙 0</div>
+  <div class="more"><button id="btnLevels">🗺️ Levels</button><button id="btnShop">🛒 Shop</button><button class="quiet" id="btnReset">↺ Start over</button></div>
 </div>
 <div id="toast"></div>
 
@@ -156,6 +169,12 @@ function angDiff(a,b){ let d=b-a; while(d>Math.PI)d-=2*Math.PI; while(d<-Math.PI
 // ---------- save ----------
 const mem={};
 const ls={ get(k){ try{ return localStorage.getItem(k); }catch(e){ return mem[k]??null; } }, set(k,v){ mem[k]=v; try{ localStorage.setItem(k,v); }catch(e){} } };
+const STARTER={call:2, bay:2, shuffle:2, vip:2};
+const PRICES={shuffle:100, call:120, bay:150, vip:200};
+const HELPERS={call:['📣','Call buddies','Everyone your parked buses are waiting for jumps to the front.'],
+  shuffle:['🔀','Shuffle','The buses in the car park swap colours with ones the same size.'],
+  bay:['🅿️','Extra bay','Opens one more bay for this level.'],
+  vip:['👑','VIP','Fly any bus, even a boxed-in one, to the gold VIP bay.']};
 const store = {
   get level(){ return Math.max(1, parseInt(ls.get('bb.level')||'1',10)||1); },
   set level(v){ ls.set('bb.level', String(v)); },
@@ -165,6 +184,10 @@ const store = {
   set stars(v){ ls.set('bb.stars', JSON.stringify(v)); },
   get sound(){ return ls.get('bb.sound')!=='off'; },
   set sound(v){ ls.set('bb.sound', v?'on':'off'); },
+  get coins(){ return Math.max(0, parseInt(ls.get('bb.coins')||'0',10)||0); },
+  set coins(v){ ls.set('bb.coins', String(Math.max(0,v))); },
+  get inv(){ try{ const v=JSON.parse(ls.get('bb.inv')||'null'); if(v) return {call:v.call|0, bay:v.bay|0, shuffle:v.shuffle|0, vip:v.vip|0}; }catch(e){} return {...STARTER}; },
+  set inv(v){ ls.set('bb.inv', JSON.stringify(v)); },
   get music(){ return ls.get('bb.music')!=='off'; },
   set music(v){ ls.set('bb.music', v?'on':'off'); },
 };
@@ -532,9 +555,10 @@ function startLevel(L){
     shape: lv.shape, garages: lv.garages||[], lanes: lv.lanes, ords: lv.ords, laneAnim: lv.lanes.map(()=>0), total: lv.lanes.reduce((a,l)=>a+l.length,0), loopCap: 0, delivered:0, lastPop:0,
     baysOpen:lv.bays, bays:new Array(MAX_BAYS+1).fill(null),
     slots:null, offset:0, flyers:[], parts:[], texts:[], ripples:[],
-    boost:{call:1, bay:1, shuffle:1, vip:1}, vipPick:false, used:0, fast:false, hold:false, shake:0,
+    boost:store.inv, vipPick:false, used:0, fast:false, hold:false, shake:0,
     mode:'play', stuckT:0, time:0 };
   const tier=levelTier(L);
+  $('titleCoins').textContent='🪙 '+store.coins;
   $('levelLabel').innerHTML=(tier?`<span class="tier t${tier}">${tier===2?'Super Hard':'Hard'}</span>`:'')+'Level '+L; $('titleLvl').textContent='Level '+L;
   if(tier) setTimeout(()=>{ if(G&&G.L===L&&G.mode==='play') toast(tier===2?'Super Hard level!':'Hard level!'); },500);
   hideOverlay(); layout(); syncButtons(); syncProgress(); music.unduck();
@@ -799,7 +823,9 @@ function update(dt){
 
   if(G.mode==='play'){
     const left=G.buses.filter(b=>b.state!=='gone').length;
-    if(left===0 && G.flyers.length===0){ G.mode='won'; sfx.win(); music.duck(0.3,3.5); buzz([20,50,20,50,40]); confetti(); setTimeout(showWin,1000); store.level=G.L+1; store.best=Math.max(store.best,G.L+1);
+    if(left===0 && G.flyers.length===0){
+      { const stars=G.used===0?3:G.used===1?2:1, replay=G.L<store.best; G.reward=replay?10:(20+10*stars)*[1,2,3][levelTier(G.L)]; store.coins=store.coins+G.reward; }
+      G.mode='won'; sfx.win(); music.duck(0.3,3.5); buzz([20,50,20,50,40]); confetti(); setTimeout(showWin,1000); store.level=G.L+1; store.best=Math.max(store.best,G.L+1);
       { const st=store.stars, n=G.used===0?3:G.used===1?2:1; if(!(st[G.L]>=n)){ st[G.L]=n; store.stars=st; } } }
     else if(isStuck()){ G.stuckT+=dt; if(G.stuckT>1.3){ G.mode='stuck'; G.shake=0.45; sfx.sad(); music.duck(0.35); buzz([60,40,60]); setTimeout(showStuck,450); } }
     else G.stuckT=0;
@@ -828,7 +854,7 @@ function callBuddies(){
   const lanes=G.lanes.map(l=>l.slice()), ords=G.ords.map(o=>o.slice()); let pulled=0;
   lanes.forEach((lane,k)=>{ const keep=[], ko=[]; lane.forEach((c,i)=>{ if(need[c]>0&&front.length<cap){ need[c]--; front.push(c); pulled++; } else { keep.push(c); ko.push(ords[k][i]); } }); lanes[k]=keep; ords[k]=ko; });
   if(!front.length||(!pulled&&front.length===K-G.slots.filter(c=>c<0).length-keepLoop.length&&!keepLoop.length)){ toast('Nobody is waiting for those buses yet'); return false; }
-  G.boost.call--; G.used++; G.lanes=lanes; G.ords=ords; G.vipPick=false;
+  G.boost.call--; store.inv=G.boost; G.used++; G.lanes=lanes; G.ords=ords; G.vipPick=false;
   for(let i=0;i<K;i++){ G.slots[i]=-1; G.lag[i]=0; G.side[i]=sideOf(i); }
   const onto=front.concat(keepLoop), back=onto.splice(cap);
   onto.forEach((c,n)=>{ G.slots[((h-n)%K+K)%K]=c; });
@@ -841,7 +867,7 @@ function shuffleBuses(){
   if(G.boost.shuffle<=0||G.mode==='won') return false;
   const lot=G.buses.filter(b=>b.state==='lot');
   if(lot.length<2){ toast('Nothing left to shuffle'); return false; }
-  G.boost.shuffle--; G.used++; G.vipPick=false;
+  G.boost.shuffle--; store.inv=G.boost; G.used++; G.vipPick=false;
   // colours swap between vehicles of the same size, so every busload still has a bus
   for(const cap of [...new Set(lot.map(b=>b.cap))]){ const grp=lot.filter(b=>b.cap===cap), cols=grp.map(b=>b.color);
     for(let i=cols.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [cols[i],cols[j]]=[cols[j],cols[i]]; }
@@ -855,22 +881,21 @@ function pickVip(){
   if(G.vipPick) toast('Tap any bus to fly it to the VIP bay');
 }
 function sendVip(b){
-  G.vipPick=false; G.boost.vip--; G.used++;
+  G.vipPick=false; G.boost.vip--; store.inv=G.boost; G.used++;
   G.bays[VIP]=b; b.bay=VIP; b.state='driving'; b.hidden=false;
   const vp=bayPos(VIP); b.path=makePath([[b.x,b.y],[b.x,b.y-LY.cs*0.8],[vp.x,vp.y]]); b.ps=0; b.speed=LY.cs*16;
   burst(b.x,b.y,'#ffd34d',16); sfx.magic(); buzz(20); resume(); syncButtons(); releaseGarage(b); revealCheck();
 }
 function extraBay(){
-  if(G.boost.bay<=0){ toast('No more extra bays this level'); return; }
+  if(G.boost.bay<=0){ offerBuy('bay', extraBay); return; }
   if(G.baysOpen>=MAX_BAYS||G.mode==='won') return;
-  G.boost.bay--; G.used++; G.baysOpen++; sfx.magic(); buzz(20); resume(); syncButtons(); renderStatic();
+  G.boost.bay--; store.inv=G.boost; G.used++; G.baysOpen++; sfx.magic(); buzz(20); resume(); syncButtons(); renderStatic();
   const p=bayPos(G.baysOpen-1); burst(p.x,p.y,'#ffd23f',18); floatText(p.x,LY.bayY0-4,'New bay!',3);
 }
 function resume(){ if(G.mode==='stuck'){ G.mode='play'; G.stuckT=0; hideOverlay(); music.unduck(); } }
 function syncButtons(){
-  $('nCall').textContent=G.boost.call; $('btnCall').disabled=G.boost.call<=0;
-  $('nShuffle').textContent=G.boost.shuffle; $('btnShuffle').disabled=G.boost.shuffle<=0;
-  $('nVip').textContent=G.boost.vip; $('btnVip').disabled=G.boost.vip<=0||!!G.bays[VIP]; $('btnVip').classList.toggle('on',!!G.vipPick);
+  for(const [k,id] of [['call','Call'],['shuffle','Shuffle'],['vip','Vip']]){ const n=G.boost[k], el=$('n'+id); el.textContent=n>0?n:'+'; el.classList.toggle('buy',n<=0); }
+  $('btnCall').disabled=false; $('btnShuffle').disabled=false; $('btnVip').disabled=!!G.bays[VIP]; $('btnVip').classList.toggle('on',!!G.vipPick);
   $('btnSound').classList.toggle('off',!store.sound); $('btnMusic').classList.toggle('off',!store.music);
 }
 function syncProgress(){ $('levelFill').style.width=(G.total?100*G.delivered/G.total:0)+'%'; }
@@ -1193,6 +1218,7 @@ function showWin(){
   const stars=G.used===0?3:G.used===1?2:1;
   showOverlay(`<div class="ribbon">Level ${G.L} complete!</div><div class="stars">${STAR_SVG.repeat(3)}</div>
     <h2>${['Phew!','Nice!','Perfect!'][stars-1]}</h2><p>${CHEERS[G.L%CHEERS.length]}<br>${G.total} buddies got home.</p>
+    <div class="reward">+${G.reward||0} 🪙 <span style="color:#7a6f8c;font-size:15px">(you have ${store.coins})</span></div>
     <div class="btns"><button id="oNext">Next level →</button></div>`);
   const els=document.querySelectorAll('.star');
   for(let i=0;i<stars;i++) setTimeout(()=>{ els[i].classList.add('on'); sfx.star(i); },250+i*260);
@@ -1200,20 +1226,39 @@ function showWin(){
 }
 function showStuck(){
   if(G.mode!=='stuck') return;
-  const canBay=G.boost.bay>0&&G.baysOpen<MAX_BAYS, canCall=G.boost.call>0, canVip=G.boost.vip>0&&!G.bays[VIP], canShuf=G.boost.shuffle>0;
-  showOverlay(`<div class="big">🚦</div><h2>Gridlock!</h2><p>Every bay is full and nobody on the pavement can get on.</p>
-    <div class="btns">
-      ${canBay?'<button id="oBay">🅿️ Open an extra bay</button>':''}
-      ${canVip?'<button class="alt" id="oVip">👑 Fly a bus to the VIP bay</button>':''}
-      ${canCall?'<button class="alt" id="oCall">📣 Call buddies</button>':''}
-      ${canShuf?'<button class="alt" id="oShuf">🔀 Shuffle the buses</button>':''}
-      <button class="plain" id="oRetry">↺ Try again</button></div>`);
-  if(canBay) $('oBay').onclick=extraBay;
-  if(canVip) $('oVip').onclick=()=>{ resume(); pickVip(); };
-  if(canShuf) $('oShuf').onclick=()=>{ shuffleBuses(); };
-  if(canCall) $('oCall').onclick=()=>{ if(!callBuddies()) toast('That won\u2019t help right now'); };
+  const ok={bay:G.baysOpen<MAX_BAYS, vip:!G.bays[VIP], call:true, shuffle:true}, label={bay:'🅿️ Open an extra bay', vip:'👑 Fly a bus to the VIP bay', call:'📣 Call buddies', shuffle:'🔀 Shuffle the buses'};
+  const use={bay:extraBay, vip:()=>{ resume(); pickVip(); }, call:()=>{ if(!callBuddies()) toast('That won\u2019t help right now'); }, shuffle:()=>{ shuffleBuses(); }};
+  const rows=['bay','vip','call','shuffle'].filter(k=>ok[k]).map((k,i)=>{ const have=G.boost[k]>0, cost=PRICES[k], can=have||store.coins>=cost;
+    return `<button class="${i?'alt':''}" id="oH_${k}" ${can?'':'disabled'}>${label[k]}${have?` (${G.boost[k]})`:` · ${cost} 🪙`}</button>`; }).join('');
+  showOverlay(`<div class="big">🚦</div><h2>Gridlock!</h2><p>Every bay is full and nobody on the pavement can get on.<br><b>🪙 ${store.coins}</b></p>
+    <div class="btns">${rows}<button class="plain" id="oRetry">↺ Try again</button></div>`);
+  for(const k of ['bay','vip','call','shuffle']){ const el=$('oH_'+k); if(!el) continue;
+    el.onclick=()=>{ if(G.boost[k]<=0){ if(!buy(k)) return; } use[k](); }; }
   $('oRetry').onclick=()=>{ sfx.tap(); startLevel(G.L); };
 }
+// buy one helper with coins
+function buy(k){
+  const cost=PRICES[k]; if(store.coins<cost){ toast(`You need ${cost-store.coins} more coins`); sfx.bump&&sfx.bump(); return false; }
+  store.coins=store.coins-cost; G.boost[k]++; store.inv=G.boost; sfx.magic(); syncButtons(); return true;
+}
+// out of a helper mid-level: offer to buy one, then use it
+function offerBuy(k, then){
+  const [ico,name,desc]=HELPERS[k], cost=PRICES[k], can=store.coins>=cost, prev=G.mode; G.mode='shop';
+  showOverlay(`<div class="big">${ico}</div><h2>Out of ${name}</h2><p>${desc}<br><br>You have <b>🪙 ${store.coins}</b>. ${can?'':'Win levels to earn more: up to 50 a level, double on Hard.'}</p>
+    <div class="btns"><button id="oBuy" ${can?'':'disabled'}>Buy one · ${cost} 🪙</button><button class="plain" id="oNo">Not now</button></div>`);
+  $('oNo').onclick=()=>{ sfx.tap(); hideOverlay(); G.mode=prev; };
+  $('oBuy').onclick=()=>{ if(!buy(k)) return; hideOverlay(); G.mode=prev; then(); };
+}
+// the shop on the title screen
+function showShop(){
+  const rows=Object.keys(HELPERS).map(k=>{ const [ico,name,desc]=HELPERS[k];
+    return `<div class="row"><div class="i">${ico}</div><div class="t">${name}<small>${desc}</small></div><div class="have">×${store.inv[k]}</div><button id="oS_${k}" ${store.coins>=PRICES[k]?'':'disabled'}>${PRICES[k]} 🪙</button></div>`; }).join('');
+  showOverlay(`<h2>Shop</h2><p>You have <b>🪙 ${store.coins}</b><br><small>Win levels to earn coins: more stars, more coins.</small></p><div class="shop">${rows}</div>
+    <div class="btns"><button class="plain" id="oClose">Done</button></div>`);
+  for(const k of Object.keys(HELPERS)) $('oS_'+k).onclick=()=>{ const inv=store.inv; if(store.coins<PRICES[k]) return; store.coins=store.coins-PRICES[k]; inv[k]++; store.inv=inv; if(G) G.boost=inv; sfx.magic(); showShop(); syncTitle(); };
+  $('oClose').onclick=()=>{ sfx.tap(); hideOverlay(); syncTitle(); };
+}
+function syncTitle(){ $('titleLvl').textContent='Level '+store.level; $('titleCoins').textContent='🪙 '+store.coins; }
 function showHelp(){
   G.mode='help';
   showOverlay(`<div class="big">🚌</div><h2>How to play</h2>
@@ -1236,12 +1281,12 @@ function showLevels(){
   $('oBack').onclick=()=>{ sfx.tap(); hideOverlay(); };
 }
 function confirmReset(){
-  showOverlay(`<div class="big">🚌</div><h2>Start over?</h2><p>Back to Level 1, and all your stars are cleared.</p>
+  showOverlay(`<div class="big">🚌</div><h2>Start over?</h2><p>Back to Level 1: your stars, coins and helpers are reset.</p>
     <div class="btns"><button id="oYes">Yes, start over</button><button class="plain" id="oNo">Keep my progress</button></div>`);
-  $('oYes').onclick=()=>{ sfx.tap(); store.level=1; store.best=1; store.stars={}; hideOverlay(); startLevel(1); G.mode='paused'; showTitle(); toast('Back to Level 1'); };
+  $('oYes').onclick=()=>{ sfx.tap(); store.level=1; store.best=1; store.stars={}; store.coins=0; store.inv={...STARTER}; hideOverlay(); startLevel(1); G.mode='paused'; showTitle(); toast('Back to Level 1'); };
   $('oNo').onclick=()=>{ sfx.tap(); hideOverlay(); };
 }
-function showTitle(){ hideOverlay(); $('titleLvl').textContent='Level '+store.level; $('title').classList.remove('hidden'); if(G&&G.mode==='play') G.mode='paused'; }
+function showTitle(){ hideOverlay(); syncTitle(); $('title').classList.remove('hidden'); if(G&&G.mode==='play') G.mode='paused'; }
 
 // ---------- input ----------
 cv.addEventListener('pointerdown', e=>{
@@ -1264,12 +1309,13 @@ addEventListener('pointercancel', ()=>{ G.hold=false; });
 $('btnRestart').onclick=()=>{ sfx.tap(); startLevel(G.L); };
 $('btnHome').onclick=()=>{ sfx.tap(); showTitle(); };
 $('btnLevels').onclick=()=>{ unlockAudio(); sfx.tap(); showLevels(); };
+$('btnShop').onclick=()=>{ unlockAudio(); sfx.tap(); showShop(); };
 $('btnReset').onclick=()=>{ unlockAudio(); sfx.tap(); confirmReset(); };
 $('btnSound').onclick=()=>{ store.sound=!store.sound; syncButtons(); sfx.tap(); toast(store.sound?'Sounds on':'Sounds off'); };
 $('btnMusic').onclick=()=>{ store.music=!store.music; syncButtons(); if(store.music){ unlockAudio(); music.start(); } else music.stop(); toast(store.music?'Music on':'Music off'); };
-$('btnCall').onclick=()=>{ audio(); if(G.mode==='play') callBuddies(); };
-$('btnShuffle').onclick=()=>{ audio(); if(G.mode==='play') shuffleBuses(); };
-$('btnVip').onclick=()=>{ audio(); if(G.mode==='play') pickVip(); };
+$('btnCall').onclick=()=>{ audio(); if(G.mode!=='play') return; if(G.boost.call>0) callBuddies(); else offerBuy('call', callBuddies); };
+$('btnShuffle').onclick=()=>{ audio(); if(G.mode!=='play') return; if(G.boost.shuffle>0) shuffleBuses(); else offerBuy('shuffle', shuffleBuses); };
+$('btnVip').onclick=()=>{ audio(); if(G.mode!=='play') return; if(G.boost.vip>0) pickVip(); else offerBuy('vip', pickVip); };
 $('btnPlay').onclick=()=>{ unlockAudio(); sfx.tap(); music.start(); music.unduck(); $('title').classList.add('hidden');
   const L=store.level; if(!G||G.L!==L||G.mode==='won'||G.mode==='stuck') startLevel(L); else if(G.mode==='paused') G.mode='play';
   if(L===1 && !ls.get('bb.seenHelp')){ ls.set('bb.seenHelp','1'); showHelp(); } };

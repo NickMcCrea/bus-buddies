@@ -16,11 +16,12 @@ A cosy colour-matching bus puzzle. No ads, no tracking, no accounts: one HTML fi
 - **Hold the ring** to hurry everyone along.
 - Every 5th level is **Hard** and every 10th **Super Hard**.
 
-Free helpers on every level (no ads, ever):
+Helpers (no ads, ever). You start with 2 of each, and they carry over between levels, so use them wisely. Winning earns coins (20, plus 10 a star; double on Hard levels, triple on Super Hard; 10 for replaying a level you've beaten), and the 🛒 **Shop** on the title screen sells more: Shuffle 100, Call buddies 120, Extra bay 150, VIP 200. Run out mid-level and tapping the helper offers to buy one.
 
 - 📣 **Call buddies**: everyone your parked buses are waiting for jumps to the front.
 - 🔀 **Shuffle**: the buses still in the car park swap colours (only with buses of the same size).
 - 👑 **VIP**: tap any bus, even a boxed-in one, and it flies straight to the gold VIP bay.
+- 🅿️ **Extra bay**: tap a + bay to open it for this level.
 - ➕ **Extra bay**: tap the first + bay to open it.
 
 Finish a level without helpers for 3 stars. Progress is saved on the device.
