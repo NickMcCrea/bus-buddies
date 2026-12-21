@@ -571,16 +571,27 @@ function startLevel(L){
 }
 
 // ---------- layout ----------
+// what the layout was worked out from: if any of it changes (the phone turns, the app opens full screen, the toolbar hides,
+// the font arrives late and the buttons grow), the layout is worked out again, or taps and drawing stop lining up
+let LAYOUT_SIG='';
+function layoutSig(){
+  const f=document.querySelector('footer').getBoundingClientRect(), h=document.querySelector('header').getBoundingClientRect();
+  return [innerWidth, innerHeight, cv.clientWidth, cv.clientHeight, Math.round(f.top), Math.round(h.bottom), window.devicePixelRatio||1].join(',');
+}
+let sigCheckT=0;
+function relayoutIfChanged(){ if(G && LY && layoutSig()!==LAYOUT_SIG) layout(); }
 function layout(){
   SPR.clear();
-  const dpr=Math.min(window.devicePixelRatio||1, 3), W=innerWidth, H=innerHeight;
+  const dpr=Math.min(window.devicePixelRatio||1, 3), W=cv.clientWidth||innerWidth, H=cv.clientHeight||innerHeight;
+  LAYOUT_SIG=layoutSig();
   cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr); ctx.setTransform(dpr,0,0,dpr,0,0);
   const top=document.querySelector('header').getBoundingClientRect().bottom+4;
-  const bottom=document.querySelector('footer').getBoundingClientRect().top-6;
+  // keep well clear of the helper buttons (their count badges stick up above them), so a tap on the bottom row never lands on one
+  const bottom=document.querySelector('footer').getBoundingClientRect().top-14;
   const avail=bottom-top, cols=G.cols, rows=G.rows;
   const cs=Math.min((W-16)/(cols+1.1), avail*0.56/(rows+1.0), 70);
   const lotW=cols*cs, lotH=rows*cs;
-  const lotX0=(W-lotW)/2, lotY1=bottom-cs*0.55, lotY0=lotY1-lotH;
+  const lotX0=(W-lotW)/2, lotY1=bottom-Math.max(cs*0.6, 16), lotY0=lotY1-lotH;
   const roadY=lotY0-cs*0.55;
   const padX=Math.max(10,(W-Math.min(W-20, 520))/2);
   const x0=padX, x1=W-padX;
@@ -1297,7 +1308,8 @@ function showTitle(){ hideOverlay(); syncTitle(); $('title').classList.remove('h
 cv.addEventListener('pointerdown', e=>{
   unlockAudio();
   if(G.mode!=='play') return;
-  const x=e.clientX, y=e.clientY, cs=LY.cs;
+  relayoutIfChanged();
+  const cr=cv.getBoundingClientRect(), x=e.clientX-cr.left, y=e.clientY-cr.top, cs=LY.cs;
   if(x>=LY.lotX0-cs*0.3&&x<LY.lotX1+cs*0.3&&y>=LY.lotY0-cs*0.3&&y<LY.lotY1+cs*0.5){
     const b=busAtPoint(x, y+busHeight()*0.5);
     G.ripples.push({x,y,t:0}); if(b){ if(G.vipPick) sendVip(b); else tapBus(b); } return;
@@ -1325,12 +1337,18 @@ $('btnPlay').onclick=()=>{ unlockAudio(); sfx.tap(); music.start(); music.unduck
   const L=store.level; if(!G||G.L!==L||G.mode==='won'||G.mode==='stuck') startLevel(L); else if(G.mode==='paused') G.mode='play';
   if(L===1 && !ls.get('bb.seenHelp')){ ls.set('bb.seenHelp','1'); showHelp(); } };
 addEventListener('resize', ()=>{ if(G) layout(); });
+// iPhones don't always send 'resize' (opening from the home screen, turning the phone, coming back to the app), so check again on each of these, and a moment later too
+for(const [t,ev] of [[window,'orientationchange'],[window,'pageshow'],[window.visualViewport,'resize'],[document,'visibilitychange']])
+  if(t) t.addEventListener(ev, ()=>{ relayoutIfChanged(); setTimeout(relayoutIfChanged, 300); setTimeout(relayoutIfChanged, 1000); });
+if(document.fonts&&document.fonts.ready) document.fonts.ready.then(()=>relayoutIfChanged());
 document.addEventListener('gesturestart', e=>e.preventDefault());
 document.addEventListener('visibilitychange', ()=>{ if(document.hidden&&G) G.hold=false; });
 
 // ---------- go ----------
 let last=performance.now();
-function frame(now){ const dt=Math.min(0.05,(now-last)/1000); last=now; update(dt); draw(); requestAnimationFrame(frame); }
+function frame(now){ const dt=Math.min(0.05,(now-last)/1000); last=now;
+  if((sigCheckT+=dt)>0.25){ sigCheckT=0; relayoutIfChanged(); }
+  update(dt); draw(); requestAnimationFrame(frame); }
 const qs=new URLSearchParams(location.search);
 (document.fonts ? Promise.race([document.fonts.load(`700 16px ${FONT}`), new Promise(r=>setTimeout(r,1500))]) : Promise.resolve()).then(()=>{
   const forced=parseInt(qs.get('level')||'',10);
