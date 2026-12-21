@@ -526,9 +526,9 @@ function genLevel(L){
         for(const o of near.slice(0,Math.min(m,want-got))){ o.mystery=true; got++; } } }
     const fail=greedyFails(seq, placed, under, over, P.bays, 180, r, 6);
     const score=Math.abs(fail-P.hard);
-    // the blocks come down the two big queues a few at a time, taking turns (so they reach the ring in order); ords keep the planned order between them
+    // the first half of the level comes down the left queue and the rest down the right, which only starts once the left is empty; ords keep the planned order between them
     const lanes=[[],[]], ords=[[],[]]; let li=1, prevC=-1, gi=0;
-    let chunk=1e9; seq.forEach(b=>{ if(b.color!==prevC){ if(chunk>=90){ li=1-li; chunk=0; } prevC=b.color; } chunk+=b.cap; for(let k=0;k<b.cap;k++){ lanes[li].push(b.color); ords[li].push(gi++); } });
+    const half=seq.reduce((a,b)=>a+b.cap,0)/2; li=0; seq.forEach(b=>{ if(li===0&&gi>=half) li=1; for(let k=0;k<b.cap;k++){ lanes[li].push(b.color); ords[li].push(gi++); } });
     const buses=placed.map(({box,sweep,R,park,serve,c,i,freeAt,...b})=>b);
     if(!bestLv||score<bestLv.score-1e-9||(Math.abs(score-bestLv.score)<1e-9&&buses.length>bestLv.buses.length))
       bestLv={plan, cols:W, rows:H, shape:P.shape, buses, lanes, ords, bays:P.bays, score, fail, garages:garages.map(g=>({x:g.x,y:g.y,a:g.a,id:garages.indexOf(g)}))};
@@ -543,7 +543,7 @@ function waitingCount(){ let n=0; for(const l of G.lanes) n+=l.length; return n;
 function waitingPeek(n){ const out=[], p=G.lanes.map(()=>0);
   while(out.length<n){ let q=-1; for(let k=0;k<G.lanes.length;k++) if(p[k]<G.lanes[k].length&&(q<0||G.ords[k][p[k]]<G.ords[q][p[q]])) q=k; if(q<0) break; out.push(G.lanes[q][p[q]++]); }
   return out; }
-const FEED_AHEAD=60;   // how far one big queue may run ahead of the other
+const FEED_AHEAD=0;    // how far one big queue may run ahead of the other
 function nextLane(){ let q=-1; for(let k=0;k<G.lanes.length;k++) if(G.lanes[k].length&&(q<0||G.ords[k][0]<G.ords[q][0])) q=k; return q; }
 function takeFrom(q){ G.ords[q].shift(); G.laneAnim[q]+=1; return G.lanes[q].shift(); }
 let G=null, LY=null;
@@ -556,7 +556,7 @@ function startLevel(L){
     baysOpen:lv.bays, bays:new Array(MAX_BAYS+1).fill(null),
     slots:null, offset:0, flyers:[], parts:[], texts:[], ripples:[],
     boost:store.inv, vipPick:false, used:0, fast:false, hold:false, shake:0,
-    mode:'play', stuckT:0, time:0 };
+    mode:'play', stuckT:0, time:0, dir:1 };
   const tier=levelTier(L);
   $('titleCoins').textContent='🪙 '+store.coins;
   $('levelLabel').innerHTML=(tier?`<span class="tier t${tier}">${tier===2?'Super Hard':'Hard'}</span>`:'')+'Level '+L; $('titleLvl').textContent='Level '+L;
@@ -663,6 +663,8 @@ function slotPos(i){ const s=G.offset+(Math.floor(i/ABREAST)-G.lag[i]/ABREAST+(i
   return {x:p.x-p.dy*o, y:p.y+p.dx*o, s}; }
 // the ring place at the way out: the front of the crowd
 function exitSlot(){ const P=LY.loop.P, r=Math.floor((((LY.exitS-G.offset)%P)+P)%P/LY.rankSp); return r*ABREAST+ABREAST-1; }
+// the n-th place back from the front of the crowd, the way the ring is turning
+function frontSlot(h,n){ const K=G.slots.length; return (((G.dir<0?h+n:h-n))%K+K)%K; }
 function placeLotBus(b){ b.x=LY.lotX0+b.ux*LY.cs; b.y=LY.lotY0+b.uy*LY.cs; b.ang=b.ua; b.scale=1; }
 
 // ---------- the car park ----------
@@ -743,9 +745,12 @@ function seatPos(b,k){
 }
 function onLoop(){ let n=0; for(const c of G.slots) if(c>=0) n++; return n; }
 function stepLoop(dt){
-  const A=ABREAST, rs=LY.rankSp, P=LY.loop.P, d=rs*(G.fast||G.hold?11:6.5)*dt, prevOff=G.offset;
-  G.offset=(G.offset+d)%P;
-  const crossed=(p,prev)=>((p-prev)%P+P)%P<d;
+  // the left queue feeds first; once it's empty the ring eases round the other way, so the right queue's gate
+  // comes just after the way out (as the left one did) and the ring stays packed
+  const want=(G.lanes[0].length||!G.lanes[1].length)?1:-1; G.dir+=clamp(want-G.dir,-dt*2.5,dt*2.5);
+  const A=ABREAST, rs=LY.rankSp, P=LY.loop.P, d=rs*(G.fast||G.hold?11:6.5)*dt*G.dir, prevOff=G.offset;
+  G.offset=((G.offset+d)%P+P)%P;
+  const crossed=(p,prev)=> d>=0 ? ((p-prev)%P+P)%P<d : ((prev-p)%P+P)%P<-d;
   // one bus of a colour fills at a time: buddies board the fullest one, so it leaves and frees its bay
   const first={}; for(const b of activeBays()){ if(b.state!=='parked'||b.reserved>=b.cap) continue;
     const f=first[b.color]; if(!f||b.reserved>f.reserved||(b.reserved===f.reserved&&b.bay<f.bay)) first[b.color]=b; }
@@ -850,14 +855,14 @@ function callBuddies(){
   for(const b of activeBays()){ need[b.color]=(need[b.color]||0)+(b.cap-b.reserved); any=true; }
   if(!any){ toast('Send a bus to a bay first'); return false; }
   const K=G.slots.length, cap=Math.min(K,G.loopCap), h=exitSlot(), front=[], keepLoop=[];
-  for(let k=0;k<K;k++){ const c=G.slots[((h-k)%K+K)%K]; if(c<0) continue; if(need[c]>0){ need[c]--; front.push(c); } else keepLoop.push(c); }
+  for(let k=0;k<K;k++){ const c=G.slots[frontSlot(h,k)]; if(c<0) continue; if(need[c]>0){ need[c]--; front.push(c); } else keepLoop.push(c); }
   const lanes=G.lanes.map(l=>l.slice()), ords=G.ords.map(o=>o.slice()); let pulled=0;
   lanes.forEach((lane,k)=>{ const keep=[], ko=[]; lane.forEach((c,i)=>{ if(need[c]>0&&front.length<cap){ need[c]--; front.push(c); pulled++; } else { keep.push(c); ko.push(ords[k][i]); } }); lanes[k]=keep; ords[k]=ko; });
   if(!front.length||(!pulled&&front.length===K-G.slots.filter(c=>c<0).length-keepLoop.length&&!keepLoop.length)){ toast('Nobody is waiting for those buses yet'); return false; }
   G.boost.call--; store.inv=G.boost; G.used++; G.lanes=lanes; G.ords=ords; G.vipPick=false;
   for(let i=0;i<K;i++){ G.slots[i]=-1; G.lag[i]=0; G.side[i]=sideOf(i); }
   const onto=front.concat(keepLoop), back=onto.splice(cap);
-  onto.forEach((c,n)=>{ G.slots[((h-n)%K+K)%K]=c; });
+  onto.forEach((c,n)=>{ G.slots[frontSlot(h,n)]=c; });
   if(back.length){ G.lanes[0].unshift(...back); G.ords[0].unshift(...back.map((_,i)=>-1e6+i)); }
   sfx.magic(); buzz(20); resume(); syncButtons();
   for(let i=0;i<K;i++) if(G.slots[i]>=0&&i%5===0){ const p=slotPos(i); burst(p.x,p.y,COLORS[G.slots[i]],2); }
