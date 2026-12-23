@@ -14,7 +14,8 @@ A cosy colour-matching bus puzzle. No ads, no tracking, no accounts: one HTML fi
 - On the title screen, **Levels** lets you replay any level you've reached (with the stars you earned), and **Start over** goes back to Level 1 after asking.
 - Don't fill every bay with buses nobody on the pavement can board: that's **gridlock**.
 - **Hold the ring** to hurry everyone along.
-- Every 5th level is **Hard** and every 10th **Super Hard**.
+- Every 5th level is **Hard** and every 10th **Super Hard**. From level 15 they have only 3 bays and cap the helpers you may use (3 on Hard, 2 on Super Hard).
+- It keeps getting harder past level 20: more and bigger garages, more dark and slanted vehicles, up to 120 vehicles, some **Tight** levels with 3 bays (from level 22), and each level is checked so that a careful player who looks a move ahead also gets stuck some of the time, not only a careless one.
 
 Helpers (no ads, ever). You start with 2 of each, and they carry over between levels, so use them wisely. Winning earns coins (20, plus 10 a star; double on Hard levels, triple on Super Hard; 10 for replaying a level you've beaten), and the 🛒 **Shop** on the title screen sells more: Shuffle 100, Call buddies 120, Extra bay 150, VIP 200. Run out mid-level and tapping the helper offers to buy one.
 

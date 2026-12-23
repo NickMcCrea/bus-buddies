@@ -328,19 +328,22 @@ function levelParams(L0){
   const colorTable=[5,5,6,6,7,7,8,8,9,9,10];
   const shapes=['rect','rect','oval','rect','heart','octagon','rect','oval','heart','rect','octagon'];
   // size the car park to the number of vehicles, so it's always packed
-  const target=Math.min(44+Math.round(L*4), 100), shape=tier?'rect':shapes[(L0-1)%shapes.length];
+  const target=L<=14 ? 44+Math.round(L*4) : Math.min(100+Math.round((L-14)*1.5), 120), shape=tier?'rect':shapes[(L0-1)%shapes.length];
   const per={rect:0.44, oval:0.34, octagon:0.36, heart:0.28}[shape], w=Math.max(6, Math.round(Math.sqrt(target/per/1.2)));
   return {
     cols: w, rows: Math.round(w*1.2), shape, target,
     nColors: L<=colorTable.length ? colorTable[L-1] : 10,
-    diag: L<3 ? 0 : Math.min(0.03+L*0.01, 0.12),  // share parked at a slant
+    diag: L<3 ? 0 : Math.min(0.03+L*0.01, 0.12)+(L>20 ? Math.min((L-20)*0.004, 0.08) : 0),  // share parked at a slant
     sizes: [0.4,0.35,0.25],                      // car, van, long bus
     greed: Math.min(0.35+L*0.05, 0.85),          // how hard the car park is built to box vehicles in
-    mystery: L<4 ? 0 : Math.min(0.12+(L-4)*0.02, 0.35),  // dark '?' buses, in clusters: colour shown once they can drive out
-    garages: L<3 ? 0 : Math.min(1+Math.floor((L-3)/4), 4),  // garages at the edge that let out more vehicles, one at a time
+    mystery: L<4 ? 0 : Math.min(0.12+(L-4)*0.02, 0.35)+(L>16 ? Math.min((L-16)*0.008, 0.15) : 0),  // dark '?' buses, in clusters: colour shown once they can drive out
+    garages: L<3 ? 0 : Math.min(1+Math.floor((L-3)/4), 4)+(L>=20 ? Math.min(1+Math.floor((L-20)/8), 2) : 0),
+    garageBig: L>=36 ? 2 : L>=24 ? 1 : 0,          // garages hold 2-4 vehicles, then 3-5, then 4-6  // garages at the edge that let out more vehicles, one at a time
     run: 0.15,                                   // chance a vehicle shares the colour of the one before it in the queue: giant blocks
     dig: 0.9,                                       // how often the next busload belongs to a vehicle buried under others
-    bays: 4, tier,
+    bays: (tier&&L0>=15)||(L0>=22&&L0%4===2) ? 3 : 4, tier,
+    helpers: tier===2&&L0>=20 ? 2 : tier&&L0>=15 ? 3 : 99,   // most helpers you may use on the level
+    smart: L0<20 ? 0 : Math.min(0.3+(L-20)*0.03, 0.85),       // share of games a player who looks one move ahead should lose
     variants: 20,
     active: 99, drift: 0,                        // colours in play at once (all of them, as in the real game), and how quickly the set changes
     release: [0.08, 0.4],                         // how soon a vehicle dug out of the way gets its passengers
@@ -373,7 +376,8 @@ function inShape(shape,x,y,W,H){
 }
 // a quick stand-in player used while building levels: whenever nobody can board, it sends out whichever free vehicle
 // matches the most people in the ring. Returns how often it ends up gridlocked.
-function greedyFails(seq, placed, under, over, bays, K, r, runs){
+// smart: also counts what a vehicle would free up, and won't park a vehicle nobody in view wants when the bays are nearly full
+function greedyFails(seq, placed, under, over, bays, K, r, runs, smart=false){
   let fails=0;
   for(let t=0;t<runs;t++){
     const q=[]; for(const b of seq){ const L=q[q.length-1]; if(L&&L[0]===b.color) L[1]+=b.cap; else q.push([b.color,b.cap]); }
@@ -395,7 +399,10 @@ function greedyFails(seq, placed, under, over, bays, K, r, runs){
       const wc={}; let seen=0; for(const [c,n] of q){ if(seen>=K) break; wc[c]=(wc[c]||0)+Math.min(n,K-seen); seen+=n; }
       const ib={}; for(const bb of bay) ib[bb.c]=(ib[bb.c]||0)+bb.need;
       let best=-1, bs=-1e9;
-      for(let i=0;i<placed.length;i++){ if(!lot[i]||cnt[i]) continue; const c=placed[i].color, sc=(wc[c]||0)-(ib[c]||0)+r()*0.5; if(sc>bs){ bs=sc; best=i; } }
+      for(let i=0;i<placed.length;i++){ if(!lot[i]||cnt[i]) continue; const c=placed[i].color; let sc=(wc[c]||0)-(ib[c]||0)+r()*0.5;
+        if(smart){ for(const k of over[i]) if(lot[k]&&cnt[k]===1){ const ck=placed[k].color; sc+=Math.max(0,(wc[ck]||0)-(ib[ck]||0))*0.7; }
+          if((wc[c]||0)<=(ib[c]||0)&&bay.length>=bays-1) sc-=1000; }
+        if(sc>bs){ bs=sc; best=i; } }
       if(best<0){ stuck=true; break; }
       lot[best]=false; for(const k of over[best]) cnt[k]--; bay.push({c:placed[best].color, need:placed[best].cap});
     }
@@ -403,6 +410,12 @@ function greedyFails(seq, placed, under, over, bays, K, r, runs){
   }
   return fails/runs;
 }
+// levels take a second or two to build on a phone: keep the ones already built, so 'Try again' is instant and the next level
+// is ready by the time you tap 'Next level'
+const LEVEL_CACHE=new Map();
+function getLevel(L){ if(!LEVEL_CACHE.has(L)){ LEVEL_CACHE.set(L, genLevel(L)); if(LEVEL_CACHE.size>4) LEVEL_CACHE.delete(LEVEL_CACHE.keys().next().value); }
+  return structuredClone(LEVEL_CACHE.get(L)); }
+function prebuildLevel(L){ if(!LEVEL_CACHE.has(L)) try{ getLevel(L); }catch(e){} }
 function genLevel(L){
   const P=levelParams(L); let bestLv=null;
   for(let attempt=0; attempt<30; attempt++){
@@ -474,7 +487,7 @@ function genLevel(L){
         if(!corners(hut).every(([x,y])=>x>-0.3&&y>-0.3&&x<W+0.3&&y<H+0.3)) continue;
         if(placed.some(o=>overlap(hut,o.box)||(o!==v&&overlap(hut,o.sweep)))) continue;
         if(garages.some(g=>Math.hypot(g.x-hut.x,g.y-hut.y)<2.5)) continue;
-        garages.push({x:hut.x, y:hut.y, a:v.ua, host:v, n:2+Math.floor(r()*3)}); } }
+        garages.push({x:hut.x, y:hut.y, a:v.ua, host:v, n:2+P.garageBig+Math.floor(r()*3)}); } }
     const members=[];
     garages.forEach((g,gi)=>{ g.host.garage=gi; g.host.gk=0; const grp=[g.host];
       for(let k=1;k<=g.n;k++){ const o={...g.host, garage:gi, gk:k}; placed.push(o); grp.push(o); }
@@ -525,13 +538,15 @@ function genLevel(L){
         const near=placed.filter(o=>!o.mystery).sort((a,b)=>Math.hypot(a.ux-seed.ux,a.uy-seed.uy)-Math.hypot(b.ux-seed.ux,b.uy-seed.uy));
         for(const o of near.slice(0,Math.min(m,want-got))){ o.mystery=true; got++; } } }
     const fail=greedyFails(seq, placed, under, over, P.bays, 180, r, 6);
-    const score=Math.abs(fail-P.hard);
+    let score=Math.abs(fail-P.hard), sfail=0;
+    // later on a careful player must struggle too, not only a careless one
+    if(P.smart&&fail>=P.hard-0.2){ sfail=greedyFails(seq, placed, under, over, P.bays, 180, r, 6, true); score+=Math.abs(sfail-P.smart); } else if(P.smart) score+=P.smart;
     // the first half of the level comes down the left queue and the rest down the right, which only starts once the left is empty; ords keep the planned order between them
     const lanes=[[],[]], ords=[[],[]]; let li=1, prevC=-1, gi=0;
     const half=seq.reduce((a,b)=>a+b.cap,0)/2; li=0; seq.forEach(b=>{ if(li===0&&gi>=half) li=1; for(let k=0;k<b.cap;k++){ lanes[li].push(b.color); ords[li].push(gi++); } });
     const buses=placed.map(({box,sweep,R,park,serve,c,i,freeAt,...b})=>b);
     if(!bestLv||score<bestLv.score-1e-9||(Math.abs(score-bestLv.score)<1e-9&&buses.length>bestLv.buses.length))
-      bestLv={plan, cols:W, rows:H, shape:P.shape, buses, lanes, ords, bays:P.bays, score, fail, garages:garages.map(g=>({x:g.x,y:g.y,a:g.a,id:garages.indexOf(g)}))};
+      bestLv={plan, cols:W, rows:H, shape:P.shape, buses, lanes, ords, bays:P.bays, helpers:P.helpers, score, fail, sfail, garages:garages.map(g=>({x:g.x,y:g.y,a:g.a,id:garages.indexOf(g)}))};
     }
     if(attempt>=7) break;
   }
@@ -548,19 +563,21 @@ function nextLane(){ let q=-1; for(let k=0;k<G.lanes.length;k++) if(G.lanes[k].l
 function takeFrom(q){ G.ords[q].shift(); G.laneAnim[q]+=1; return G.lanes[q].shift(); }
 let G=null, LY=null;
 function startLevel(L){
-  const lv=genLevel(L);
+  const lv=getLevel(L);
   G={ L, cols:lv.cols, rows:lv.rows,
     buses: lv.buses.map((b,i)=>({id:i, ...b, hidden:!!b.mystery, state:b.gk>0?'garage':'lot', filled:0, reserved:0, shake:0, bump:null, x:0,y:0,ang:b.ua, scale:1, path:null, ps:0, bay:-1,
       intro:-0.15-i*0.022, pulse:0, flash:0})),
     shape: lv.shape, garages: lv.garages||[], lanes: lv.lanes, ords: lv.ords, laneAnim: lv.lanes.map(()=>0), total: lv.lanes.reduce((a,l)=>a+l.length,0), loopCap: 0, delivered:0, lastPop:0,
     baysOpen:lv.bays, bays:new Array(MAX_BAYS+1).fill(null),
     slots:null, offset:0, flyers:[], parts:[], texts:[], ripples:[],
-    boost:store.inv, vipPick:false, used:0, fast:false, hold:false, shake:0,
+    boost:store.inv, vipPick:false, used:0, maxHelp:lv.helpers||99, fast:false, hold:false, shake:0,
     mode:'play', stuckT:0, time:0, dir:1 };
   const tier=levelTier(L);
   $('titleCoins').textContent='🪙 '+store.coins;
   $('levelLabel').innerHTML=(tier?`<span class="tier t${tier}">${tier===2?'Super Hard':'Hard'}</span>`:'')+'Level '+L; $('titleLvl').textContent='Level '+L;
-  if(tier) setTimeout(()=>{ if(G&&G.L===L&&G.mode==='play') toast(tier===2?'Super Hard level!':'Hard level!'); },500);
+  { const bits=[]; if(lv.bays<4) bits.push(lv.bays+' bays'); if(lv.helpers<99) bits.push(lv.helpers+' helpers max');
+    const msg=(tier===2?'Super Hard level!':tier?'Hard level!':bits.length?'Tight level!':'')+(bits.length?' '+bits.join(', '):'');
+    if(msg) setTimeout(()=>{ if(G&&G.L===L&&G.mode==='play') toast(msg); },500); }
   hideOverlay(); layout(); syncButtons(); syncProgress(); music.unduck();
   // the ring is already full, the front of the crowd at the way out to the bays
   { const K=G.slots.length, h=exitSlot(), n=Math.min(G.loopCap,K);
@@ -841,7 +858,7 @@ function update(dt){
     const left=G.buses.filter(b=>b.state!=='gone').length;
     if(left===0 && G.flyers.length===0){
       { const stars=G.used===0?3:G.used===1?2:1, replay=G.L<store.best; G.reward=replay?10:(20+10*stars)*[1,2,3][levelTier(G.L)]; store.coins=store.coins+G.reward; }
-      G.mode='won'; sfx.win(); music.duck(0.3,3.5); buzz([20,50,20,50,40]); confetti(); setTimeout(showWin,1000); store.level=G.L+1; store.best=Math.max(store.best,G.L+1);
+      G.mode='won'; sfx.win(); music.duck(0.3,3.5); buzz([20,50,20,50,40]); confetti(); setTimeout(showWin,1000); setTimeout(()=>prebuildLevel(G.L+1),2200); store.level=G.L+1; store.best=Math.max(store.best,G.L+1);
       { const st=store.stars, n=G.used===0?3:G.used===1?2:1; if(!(st[G.L]>=n)){ st[G.L]=n; store.stars=st; } } }
     else if(isStuck()){ G.stuckT+=dt; if(G.stuckT>1.3){ G.mode='stuck'; G.shake=0.45; sfx.sad(); music.duck(0.35); buzz([60,40,60]); setTimeout(showStuck,450); } }
     else G.stuckT=0;
@@ -891,8 +908,11 @@ function shuffleBuses(){
   for(const b of lot) if(!b.hidden) burst(b.x,b.y,COLORS[b.color],3);
   sfx.magic(); buzz(20); resume(); syncButtons(); return true;
 }
+// Hard levels limit how many helpers you may use
+function helperCapped(){ if(G.used<G.maxHelp) return false; toast(`Only ${G.maxHelp} helpers allowed on this level`); sfx.bump&&sfx.bump(); return true; }
 function pickVip(){
   if(G.boost.vip<=0||G.bays[VIP]||G.mode==='won') return;
+  if(!G.vipPick&&helperCapped()) return;
   G.vipPick=!G.vipPick; syncButtons(); sfx.tap();
   if(G.vipPick) toast('Tap any bus to fly it to the VIP bay');
 }
@@ -903,6 +923,7 @@ function sendVip(b){
   burst(b.x,b.y,'#ffd34d',16); sfx.magic(); buzz(20); resume(); syncButtons(); releaseGarage(b); revealCheck();
 }
 function extraBay(){
+  if(helperCapped()) return;
   if(G.boost.bay<=0){ offerBuy('bay', extraBay); return; }
   if(G.baysOpen>=MAX_BAYS||G.mode==='won') return;
   G.boost.bay--; store.inv=G.boost; G.used++; G.baysOpen++; sfx.magic(); buzz(20); resume(); syncButtons(); renderStatic();
@@ -1244,12 +1265,13 @@ function showStuck(){
   if(G.mode!=='stuck') return;
   const ok={bay:G.baysOpen<MAX_BAYS, vip:!G.bays[VIP], call:true, shuffle:true}, label={bay:'🅿️ Open an extra bay', vip:'👑 Fly a bus to the VIP bay', call:'📣 Call buddies', shuffle:'🔀 Shuffle the buses'};
   const use={bay:extraBay, vip:()=>{ resume(); pickVip(); }, call:()=>{ if(!callBuddies()) toast('That won\u2019t help right now'); }, shuffle:()=>{ shuffleBuses(); }};
-  const rows=['bay','vip','call','shuffle'].filter(k=>ok[k]).map((k,i)=>{ const have=G.boost[k]>0, cost=PRICES[k], can=have||store.coins>=cost;
+  const capped=G.used>=G.maxHelp;
+  const rows=capped ? `<p><b>No more helpers allowed on this level.</b></p>` : ['bay','vip','call','shuffle'].filter(k=>ok[k]).map((k,i)=>{ const have=G.boost[k]>0, cost=PRICES[k], can=have||store.coins>=cost;
     return `<button class="${i?'alt':''}" id="oH_${k}" ${can?'':'disabled'}>${label[k]}${have?` (${G.boost[k]})`:` · ${cost} 🪙`}</button>`; }).join('');
   showOverlay(`<div class="big">🚦</div><h2>Gridlock!</h2><p>Every bay is full and nobody on the pavement can get on.<br><b>🪙 ${store.coins}</b></p>
     <div class="btns">${rows}<button class="plain" id="oRetry">↺ Try again</button></div>`);
   for(const k of ['bay','vip','call','shuffle']){ const el=$('oH_'+k); if(!el) continue;
-    el.onclick=()=>{ if(G.boost[k]<=0){ if(!buy(k)) return; } use[k](); }; }
+    el.onclick=()=>{ if(G.used>=G.maxHelp) return; if(G.boost[k]<=0){ if(!buy(k)) return; } use[k](); }; }
   $('oRetry').onclick=()=>{ sfx.tap(); startLevel(G.L); };
 }
 // buy one helper with coins
@@ -1330,9 +1352,9 @@ $('btnShop').onclick=()=>{ unlockAudio(); sfx.tap(); showShop(); };
 $('btnReset').onclick=()=>{ unlockAudio(); sfx.tap(); confirmReset(); };
 $('btnSound').onclick=()=>{ store.sound=!store.sound; syncButtons(); sfx.tap(); toast(store.sound?'Sounds on':'Sounds off'); };
 $('btnMusic').onclick=()=>{ store.music=!store.music; syncButtons(); if(store.music){ unlockAudio(); music.start(); } else music.stop(); toast(store.music?'Music on':'Music off'); };
-$('btnCall').onclick=()=>{ audio(); if(G.mode!=='play') return; if(G.boost.call>0) callBuddies(); else offerBuy('call', callBuddies); };
-$('btnShuffle').onclick=()=>{ audio(); if(G.mode!=='play') return; if(G.boost.shuffle>0) shuffleBuses(); else offerBuy('shuffle', shuffleBuses); };
-$('btnVip').onclick=()=>{ audio(); if(G.mode!=='play') return; if(G.boost.vip>0) pickVip(); else offerBuy('vip', pickVip); };
+$('btnCall').onclick=()=>{ audio(); if(G.mode!=='play') return; if(helperCapped()) return; if(G.boost.call>0) callBuddies(); else offerBuy('call', callBuddies); };
+$('btnShuffle').onclick=()=>{ audio(); if(G.mode!=='play') return; if(helperCapped()) return; if(G.boost.shuffle>0) shuffleBuses(); else offerBuy('shuffle', shuffleBuses); };
+$('btnVip').onclick=()=>{ audio(); if(G.mode!=='play') return; if(!G.vipPick&&helperCapped()) return; if(G.boost.vip>0) pickVip(); else offerBuy('vip', pickVip); };
 $('btnPlay').onclick=()=>{ unlockAudio(); sfx.tap(); music.start(); music.unduck(); $('title').classList.add('hidden');
   const L=store.level; if(!G||G.L!==L||G.mode==='won'||G.mode==='stuck') startLevel(L); else if(G.mode==='paused') G.mode='play';
   if(L===1 && !ls.get('bb.seenHelp')){ ls.set('bb.seenHelp','1'); showHelp(); } };
